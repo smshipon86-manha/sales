@@ -5156,6 +5156,8 @@ body.edit-modal-open { overflow: hidden !important; }
         }
 
         async function saveInvoiceDataInternal() {
+            const __tStart = performance.now();   // [সময় মাপা] সেভ শুরু
+            let __tBeforeClaim = 0, __tClaim = 0;
             if (!checkConnectionOrAlert()) return;
             const editId = document.getElementById('editInvoiceId').value;
             const invoiceType = document.getElementById('salesInvoiceType').value;
@@ -5316,7 +5318,10 @@ body.edit-modal-open { overflow: hidden !important; }
             // শুধু নেটওয়ার্ক/সার্ভার সমস্যা থাকলে সেটা নিচের saveInvoiceAndSyncAtomic()-এর
             // আগে থেকে থাকা saveToken+verify নিরাপত্তা দিয়েই সামলানো হয়।
             if (!editId) {
+                __tBeforeClaim = performance.now() - __tStart;
+                const __tClaim0 = performance.now();
                 const claimedNum = await claimNextInvoiceNumber();
+                __tClaim = performance.now() - __tClaim0;
                 // নম্বর নেওয়া ব্যর্থ হলে নিচের ফলব্যাক (সবচেয়ে বড় নম্বর + ১) ব্যবহার হয়।
                 // [সংশোধন ২] কাউন্টার এখন Firebase Rules-এ অনুমোদিত ও চালু। তাই নম্বর নেওয়া
                 // ব্যর্থ হলে (যেমন ইন্টারনেট সমস্যা) অনুমান করে নম্বর না বসিয়ে ইনভয়েস সেভ
@@ -5414,7 +5419,10 @@ body.edit-modal-open { overflow: hidden !important; }
             recalculateRetailerDue(selectedRetailerData);
 
             const onlineOrderIdForThisSave = (!editId && currentConvertingOnlineOrderId) ? currentConvertingOnlineOrderId : null;
-            if (!(await saveInvoiceAndSyncAtomic(invoiceObj, null, onlineOrderIdForThisSave))) {
+            const __tSave0 = performance.now();
+            const __saveOk = await saveInvoiceAndSyncAtomic(invoiceObj, null, onlineOrderIdForThisSave);
+            const __tSave = performance.now() - __tSave0;
+            if (!__saveOk) {
                 stocks = stocksBackupForRollback;
                 invoices = invoicesBackupForRollback;
                 // [সংশোধন ৩] রিটেইলারদের বাকিও আগের (সঠিক) অবস্থায় আবার হিসাব করে
@@ -5440,6 +5448,16 @@ body.edit-modal-open { overflow: hidden !important; }
             renderStocks();
             renderCustomerDueReport();
             showInvoiceSuccessPopup(invoiceObj, Boolean(oldInvoice));
+            // [সময় মাপা] ব্রাউজার কনসোলে (F12) দেখুন — শুধু তথ্য দেখানো, কাজে কোনো প্রভাব নেই
+            try {
+                const __r = n => Math.round(n) + ' ms';
+                console.log('⏱ ইনভয়েস সেভ — সময়:\n' +
+                    '  ক্লিক থেকে নম্বর নেওয়ার আগ পর্যন্ত (যাচাই + কোনো কনফার্ম বক্স থাকলে তার অপেক্ষাসহ): ' + __r(__tBeforeClaim) + '\n' +
+                    '  ইনভয়েস নম্বর নেওয়া (সার্ভার): ' + __r(__tClaim) + '\n' +
+                    '  ইনভয়েস + appData সেভ (সার্ভার): ' + __r(__tSave) + '\n' +
+                    '  সেভের পর স্ক্রিন আঁকা: ' + __r(performance.now() - __tSave0 - __tSave) + '\n' +
+                    '  মোট: ' + __r(performance.now() - __tStart));
+            } catch (e) {}
         }
 
         function showInvoiceSuccessPopup(inv, wasEdited = false) {
