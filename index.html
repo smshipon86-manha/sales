@@ -2137,7 +2137,8 @@ body.edit-modal-open { overflow: hidden !important; }
     <div class="modal-overlay" id="cashMemoModal">
         <div class="modal-box" style="width: 850px; padding: 15px;">
             <div class="no-print" style="text-align: right; margin-bottom: 10px;">
-                <button class="btn-submit" style="width: auto; background-color: #4a6c82; padding: 6px 15px;" onclick="window.print()">🖨️ প্রিন্ট করুন</button>
+                <button class="btn-submit" id="memoPdfBtn" style="width: auto; background-color: #1b7a3f; padding: 6px 15px;" onclick="downloadMemoPDF(this)">⬇️ PDF ডাউনলোড</button>
+                <button class="btn-submit" style="width: auto; background-color: #4a6c82; padding: 6px 15px; margin-left: 5px;" onclick="window.print()">🖨️ প্রিন্ট করুন</button>
                 <button class="btn-submit" style="width: auto; background-color: #d9534f; padding: 6px 15px; margin-left: 5px;" onclick="closeModal('cashMemoModal')">বন্ধ করুন</button>
                 <div style="text-align:right; font-size:12px; color:#888; margin-top:6px;">প্রিন্ট করার সময় উপরে/নিচে তারিখ ও লিংক দেখা গেলে, প্রিন্ট বক্সে "More settings" থেকে "Headers and footers" অপশনটা বন্ধ (uncheck) করে দিন।</div>
             </div>
@@ -5895,10 +5896,76 @@ body.edit-modal-open { overflow: hidden !important; }
         }
 
 
+        let memoPdfInvoiceNo = '';   // PDF ফাইলের নামের জন্য — এখন যে মেমো ভিউ হচ্ছে তার ইনভয়েস নং
+
+        // বাইরের লাইব্রেরি (PDF বানানোর জন্য) শুধু PDF বাটনে প্রথমবার চাপলেই লোড হয়, অ্যাপ খুলতে বাড়তি সময় লাগে না
+        function loadScriptOnce(src) {
+            return new Promise((resolve, reject) => {
+                const existing = document.querySelector('script[data-lib-src="' + src + '"]');
+                if (existing) {
+                    if (existing.dataset.loaded === '1') return resolve();
+                    existing.addEventListener('load', () => resolve());
+                    existing.addEventListener('error', () => reject(new Error('লাইব্রেরি লোড হয়নি')));
+                    return;
+                }
+                const sc = document.createElement('script');
+                sc.src = src;
+                sc.dataset.libSrc = src;
+                sc.onload = () => { sc.dataset.loaded = '1'; resolve(); };
+                sc.onerror = () => { sc.remove(); reject(new Error('লাইব্রেরি লোড হয়নি')); };
+                document.head.appendChild(sc);
+            });
+        }
+
+        // ভিউ করা মেমো (ক্রেতার কপি + বিক্রেতার কপি) A4 PDF হিসেবে ডাউনলোড — প্রতিটি কপি আলাদা পাতায়
+        async function downloadMemoPDF(btn) {
+            const area = document.getElementById('printableMemoArea');
+            const copies = area ? Array.from(area.querySelectorAll('.cash-memo-container')) : [];
+            if (!copies.length) { alert('ভিউ করা মেমো পাওয়া যায়নি।'); return; }
+            const oldText = btn ? btn.innerText : '';
+            if (btn) { btn.disabled = true; btn.innerText = 'PDF তৈরি হচ্ছে...'; }
+            let holder = null;
+            try {
+                await Promise.all([
+                    loadScriptOnce('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'),
+                    loadScriptOnce('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js')
+                ]);
+                if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (e) {} }
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+                const pageW = 210, pageH = 297, margin = 8;
+                // স্ক্রলের কারণে কেটে না যাওয়ার জন্য মেমোর কপি স্ক্রিনের বাইরে একটা অস্থায়ী জায়গায় এনে ছবি তোলা হয়
+                holder = document.createElement('div');
+                holder.style.cssText = 'position:fixed; left:-10000px; top:0; width:780px; background:#fff;';
+                document.body.appendChild(holder);
+                for (let i = 0; i < copies.length; i++) {
+                    holder.innerHTML = '';
+                    const clone = copies[i].cloneNode(true);
+                    holder.appendChild(clone);
+                    const canvas = await html2canvas(clone, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
+                    let w = pageW - margin * 2;
+                    let h = canvas.height * w / canvas.width;
+                    const maxH = pageH - margin * 2;
+                    if (h > maxH) { h = maxH; w = canvas.width * h / canvas.height; }
+                    if (i > 0) pdf.addPage();
+                    pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', (pageW - w) / 2, margin, w, h);
+                }
+                const safeNo = String(memoPdfInvoiceNo || 'memo').replace(/[^A-Za-z0-9_-]+/g, '_');
+                pdf.save('Invoice-' + safeNo + '.pdf');
+            } catch (e) {
+                console.error('PDF error:', e);
+                alert('PDF তৈরি করা যায়নি — ইন্টারনেট সংযোগ ঠিক আছে কিনা দেখে আবার চেষ্টা করুন।');
+            } finally {
+                if (holder) holder.remove();
+                if (btn) { btn.disabled = false; btn.innerText = oldText; }
+            }
+        }
+
         function viewCashMemo(id) {
             if (!checkConnectionOrAlert()) return;
             const inv = invoices.find(i => i.id === id);
             if (!inv) return;
+            memoPdfInvoiceNo = String(inv.invoiceNo || '');
             const retObj = resolveRetailerForInvoice(inv);
 
             const buyerCopyHTML = buildMemoCopyHTML(inv, retObj, 'ক্রেতার কপি', false);
@@ -10548,6 +10615,14 @@ function renderStockMultiProductList() {
             routes.forEach(r=>rs.innerHTML += `<option value="${r}">${r}</option>`);
             document.getElementById('ledgerRetailerSelect').innerHTML='<option value="">-- প্রথমে রুট নির্বাচন করুন --</option>';
             document.getElementById('ledgerResult').innerHTML='';
+            resetLedgerTypeFilter();
+        }
+
+        // লেজার খোলার সময় "লেনদেনের ধরন" ফিল্টার সবসময় "সব লেনদেন"-এ ফিরিয়ে দেওয়া হয়,
+        // যাতে আগে বাছা কোনো ফিল্টার (যেমন "শুধু ক্রেডিট ইনভয়েস") লুকানো অবস্থায় থেকে সারি বাদ না দেয়।
+        function resetLedgerTypeFilter() {
+            const tf = document.getElementById('ledgerTypeFilter');
+            if (tf) tf.value = '';
         }
 
         // "কাস্টমারের বাকি" রিপোর্টের "লেজার" বাটনে ক্লিক করলে এটা চলে —
@@ -10575,6 +10650,7 @@ function renderStockMultiProductList() {
 
             loadLedgerRetailers();
             document.getElementById('ledgerRetailerSelect').value = String(index);
+            resetLedgerTypeFilter();
 
             showCustomerLedger();
         }
@@ -11833,12 +11909,25 @@ function renderStockMultiProductList() {
                 ${categoryCardsHtml}
             </div>`;
 
+        // খরচের প্রতিটি ধরনের নিজস্ব সারির রং (ব্যাকগ্রাউন্ড + বাঁ পাশের গাঢ় দাগ)
+        const cashRowColors = {
+            purchase: { bg: '#fff1de', bar: '#e08a2e' },
+            company_payment: { bg: '#e6f0fb', bar: '#2c6fb7' },
+            owner_withdrawal: { bg: '#f1e9fa', bar: '#7b4bb8' },
+            daily_expense: { bg: '#fde8e6', bar: '#c0392b' }
+        };
+        const cashRowColorOf = (cat) => cashRowColors[cat] || { bg: '#ffffff', bar: '#999999' };
+        const cashRowLegendHtml = CASH_EXPENSE_CATEGORIES.map(c => {
+            const rc = cashRowColorOf(c.value);
+            return `<span style="display:inline-flex; align-items:center; gap:6px; margin-right:14px; font-size:12px; color:#444;"><span style="display:inline-block; width:16px; height:12px; border-radius:3px; background:${rc.bg}; border-left:4px solid ${rc.bar};"></span>${escapeHtml(c.label)}</span>`;
+        }).join('');
+
         const rowsHtml = outEntriesAll.slice().sort((a, b) => {
             const da = parseBanglaOrISODate(a.date), dbb = parseBanglaOrISODate(b.date);
             return (dbb ? dbb.getTime() : 0) - (da ? da.getTime() : 0);
-        }).map(e => `
-            <tr${e.voided ? ' style="opacity:0.55; text-decoration:line-through;"' : ''}>
-                <td style="white-space:nowrap;">${escapeHtml(e.date)}</td>
+        }).map(e => { const rc = cashRowColorOf(e.category); return `
+            <tr style="background:${rc.bg};${e.voided ? ' opacity:0.55; text-decoration:line-through;' : ''}">
+                <td style="white-space:nowrap; box-shadow:inset 4px 0 0 ${rc.bar};">${escapeHtml(e.date)}</td>
                 <td>${escapeHtml(cashExpenseCategoryLabel(e.category))}</td>
                 <td style="text-align:right; white-space:nowrap;">${(Number(e.amount) || 0).toLocaleString('en-US')} ৳</td>
                 <td style="word-break:break-word;">${escapeHtml(e.party || '')}</td>
@@ -11847,7 +11936,7 @@ function renderStockMultiProductList() {
                     <button class="btn-action btn-edit" onclick="openCashExpenseModal('${e.id}')">এডিট</button>
                     <button class="btn-action btn-delete" onclick="voidCashExpense('${e.id}')">${e.voided ? 'সক্রিয় করুন' : 'বাতিল করুন'}</button>
                 </td>
-            </tr>`).join('');
+            </tr>`; }).join('');
 
         // ===== ৩. কোম্পানিভিত্তিক হিসাব (একই তারিখ সীমার মধ্যে) =====
         const ledger = getCompanyLedgerInRange(from, to);
@@ -11868,6 +11957,7 @@ function renderStockMultiProductList() {
             ? `<div style="font-size:12px; color:#555; margin-top:6px;">প্রারম্ভিক ব্যালেন্স ধরা হয়েছে: ${escapeHtml(ledger.openingIncluded.date)} তারিখ অনুযায়ী ${ledger.openingIncluded.direction === 'payable' ? 'আমি কোম্পানিকে দেনা ছিলাম' : 'আমি কোম্পানির কাছে পাওনা ছিলাম'} ${Math.round(ledger.openingIncluded.amount).toLocaleString('en-US')} ৳</div>` : '';
 
         document.getElementById('cashFlowResult').innerHTML = balanceHtml + summaryHtml + `
+            <div style="margin-bottom:8px;">${cashRowLegendHtml}</div>
             <div style="overflow-x:auto; margin-bottom:20px;">
                 <!-- [সংশোধন] আগে এই টেবিলের কলামের প্রস্থ নির্দিষ্ট করা ছিল না, তাই
                      ব্রাউজার নিজে থেকে (কনটেন্ট অনুযায়ী) কলামের প্রস্থ ঠিক করত —
