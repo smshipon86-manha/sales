@@ -278,6 +278,10 @@
         /* কালেকশন/অন্য যেকোনো পপ-আপের ভেতর থেকে লেজার খোলা হলেও এটা
            সবসময় সবার উপরে দেখা যাবে — বন্ধ করলে নিচের পপ-আপে ফিরে যাবে। */
         #customerLedgerModal { z-index: 2100; }
+        /* লেজার থেকে ইনভয়েস ভিউ করলে মেমো লেজারের উপরে দেখা যাবে */
+        #cashMemoModal { z-index: 2250; }
+        .ledger-inv-link { color: #1a5fb4; font-weight: bold; text-decoration: underline; cursor: pointer; }
+        .ledger-inv-link:hover { color: #0d3c7a; }
 
         /* [নতুন] ক্যাশ ফ্লো রিপোর্ট খোলা অবস্থায় কোনো খরচ "এডিট" করতে গেলে বা
            প্রারম্ভিক ব্যালেন্স বদলাতে গেলে সেই পপ-আপ যেন রিপোর্টের নিচে চলে না
@@ -2121,10 +2125,10 @@ body.edit-modal-open { overflow: hidden !important; }
                 <span class="close-btn" onclick="closeModal('salesDateRangeReportModal')">&times;</span>
             </div>
             <div class="report-form-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-                <div class="form-group"><label>কত তারিখ থেকে:</label><input type="date" id="salesReportFromDate"></div>
-                <div class="form-group"><label>কত তারিখ পর্যন্ত:</label><input type="date" id="salesReportToDate"></div>
-                <div class="form-group"><label>রুট (ঐচ্ছিক):</label><select id="salesReportRouteFilter" onchange="loadSalesReportRetailerFilter()"><option value="">-- সব রুট --</option></select></div>
-                <div class="form-group"><label>রিটেইলার (ঐচ্ছিক):</label><select id="salesReportRetailerFilter"><option value="">-- সব রিটেইলার --</option></select></div>
+                <div class="form-group"><label>কত তারিখ থেকে:</label><input type="date" id="salesReportFromDate" onchange="autoRefreshSalesReport()"></div>
+                <div class="form-group"><label>কত তারিখ পর্যন্ত:</label><input type="date" id="salesReportToDate" onchange="autoRefreshSalesReport()"></div>
+                <div class="form-group"><label>রুট (ঐচ্ছিক):</label><select id="salesReportRouteFilter" onchange="loadSalesReportRetailerFilter(); autoRefreshSalesReport()"><option value="">-- সব রুট --</option></select></div>
+                <div class="form-group"><label>রিটেইলার (ঐচ্ছিক):</label><select id="salesReportRetailerFilter" onchange="autoRefreshSalesReport()"><option value="">-- সব রিটেইলার --</option></select></div>
             </div>
             <button class="btn-submit" style="margin-top:4px;" onclick="generateSalesDateRangeReport()">রিপোর্ট দেখুন</button>
             <button class="btn-submit" style="margin-top:4px; background-color:#1b7a3f;" onclick="downloadDailySalesExcelReport()">⬇️ দৈনিক বিক্রয় হিসাব ডাউনলোড করুন (Excel)</button>
@@ -8915,6 +8919,20 @@ function renderStockMultiProductList() {
             generateSalesDateRangeReport();
         }
 
+        // তারিখ/রুট/রিটেইলার বদলালেই রিপোর্ট নিজে থেকে দেখায় ("রিপোর্ট দেখুন" বাটনে চাপতে হয় না)।
+        // তারিখ অসম্পূর্ণ বা ভুল হলে আলাদা অ্যালার্ট না দিয়ে চুপচাপ অপেক্ষা করে।
+        function autoRefreshSalesReport() {
+            const from = document.getElementById('salesReportFromDate').value;
+            const to = document.getElementById('salesReportToDate').value;
+            const box = document.getElementById('salesDateRangeResult');
+            if (!from || !to) { if (box) box.innerHTML = ''; return; }
+            if (from > to) {
+                if (box) box.innerHTML = '<div style="color:#c0392b; font-weight:bold;">শুরুর তারিখ শেষ তারিখের পরে হতে পারবে না।</div>';
+                return;
+            }
+            generateSalesDateRangeReport();
+        }
+
         // রুট বদলালে সেই রুটের রিটেইলারদের তালিকা দিয়ে "রিটেইলার" ফিল্টার আপডেট হয়
         function loadSalesReportRetailerFilter() {
             const route = document.getElementById('salesReportRouteFilter').value;
@@ -10582,13 +10600,15 @@ function renderStockMultiProductList() {
         // তাহলে দুটোতেই একই তারিখ বসিয়ে দেওয়া হয় — এতে একটামাত্র তারিখ সিলেক্ট করলেই সেদিনের লেনদেন দেখা যায়
         let ledgerLastAutoSyncedDate = '';
         function onLedgerFromDateChange() {
-            const fromEl = document.getElementById('ledgerFromDate');
-            const toEl = document.getElementById('ledgerToDate');
-            if (!toEl.value || toEl.value === ledgerLastAutoSyncedDate) {
-                toEl.value = fromEl.value;
-            }
-            ledgerLastAutoSyncedDate = fromEl.value;
+            // [বদল] আগে "তারিখ থেকে" বদলালে "তারিখ পর্যন্ত"-ও নিজে থেকে একই তারিখ হয়ে যেত।
+            // এখন দুটো তারিখ পুরোপুরি আলাদা — একটা বদলালে অন্যটা বদলায় না।
         }
+        // লেজারের ইনভয়েস নম্বরে ক্লিক করলে সেই ইনভয়েসের মেমো (ভিউ) খোলে
+        function viewLedgerInvoice(id) {
+            if (!(invoices || []).some(i => i.id === id)) { alert('এই ইনভয়েসটি পাওয়া যায়নি।'); return; }
+            viewCashMemo(id);
+        }
+
         function showFullCustomerLedgerHistory() {
             document.getElementById('ledgerFromDate').value = '';
             document.getElementById('ledgerToDate').value = '';
@@ -10742,7 +10762,7 @@ function renderStockMultiProductList() {
                     <td style="white-space:nowrap;">__SNO__</td>
                     <td style="white-space:nowrap;">${escapeHtml(r.date)}</td>
                     <td style="white-space:nowrap;">${escapeHtml(r.type)}</td>
-                    <td style="white-space:nowrap;">${escapeHtml(r.ref)}</td>
+                    <td style="white-space:nowrap;">${(r.transactionType === 'invoice' && r.id) ? `<a href="#" class="ledger-inv-link" title="ইনভয়েস দেখুন" onclick="viewLedgerInvoice('${r.id}'); return false;">${escapeHtml(r.ref)}</a>` : escapeHtml(r.ref)}</td>
                     <td style="text-align:right; white-space:nowrap;">${r.sales.toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;">${r.credit.toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;">${r.collection.toLocaleString('en-US')} ৳</td>
@@ -12336,7 +12356,7 @@ function renderStockMultiProductList() {
         <div class="modal-header"><h3>কাস্টমারের লেজার</h3><span class="close-btn" onclick="closeModal('customerLedgerModal')">×</span></div>
         <div id="ledgerFilterSection">
         <div class="report-form-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div class="form-group"><label>তারিখ থেকে</label><input type="date" id="ledgerFromDate" onchange="onLedgerFromDateChange()"></div>
+          <div class="form-group"><label>তারিখ থেকে</label><input type="date" id="ledgerFromDate"></div>
           <div class="form-group"><label>তারিখ পর্যন্ত</label><input type="date" id="ledgerToDate"></div>
           <div class="form-group"><label>রুট</label><select id="ledgerRouteSelect" onchange="loadLedgerRetailers()"></select></div>
           <div class="form-group"><label>রিটেইলার</label><select id="ledgerRetailerSelect"></select></div>
