@@ -2141,7 +2141,8 @@ body.edit-modal-open { overflow: hidden !important; }
     <div class="modal-overlay" id="cashMemoModal">
         <div class="modal-box" style="width: 850px; padding: 15px;">
             <div class="no-print" style="text-align: right; margin-bottom: 10px;">
-                <button class="btn-submit" id="memoPdfBtn" style="width: auto; background-color: #1b7a3f; padding: 6px 15px;" onclick="downloadMemoPDF(this)">⬇️ PDF ডাউনলোড</button>
+                <button class="btn-submit" id="memoEditBtn" style="width: auto; background-color: #e69a1a; padding: 6px 15px;" onclick="editInvoiceFromMemo()">✏️ এডিট করুন</button>
+                <button class="btn-submit" id="memoPdfBtn" style="width: auto; background-color: #1b7a3f; padding: 6px 15px; margin-left: 5px;" onclick="downloadMemoPDF(this)">⬇️ PDF ডাউনলোড</button>
                 <button class="btn-submit" style="width: auto; background-color: #4a6c82; padding: 6px 15px; margin-left: 5px;" onclick="window.print()">🖨️ প্রিন্ট করুন</button>
                 <button class="btn-submit" style="width: auto; background-color: #d9534f; padding: 6px 15px; margin-left: 5px;" onclick="closeModal('cashMemoModal')">বন্ধ করুন</button>
                 <div style="text-align:right; font-size:12px; color:#888; margin-top:6px;">প্রিন্ট করার সময় উপরে/নিচে তারিখ ও লিংক দেখা গেলে, প্রিন্ট বক্সে "More settings" থেকে "Headers and footers" অপশনটা বন্ধ (uncheck) করে দিন।</div>
@@ -5452,6 +5453,7 @@ body.edit-modal-open { overflow: hidden !important; }
             renderSavedInvoices();
             renderStocks();
             renderCustomerDueReport();
+            try { refreshOpenLedgerIfVisible(); } catch (e) { console.error(e); }
             showInvoiceSuccessPopup(invoiceObj, Boolean(oldInvoice));
             // [সময় মাপা] ব্রাউজার কনসোলে (F12) দেখুন — শুধু তথ্য দেখানো, কাজে কোনো প্রভাব নেই
             try {
@@ -5901,6 +5903,24 @@ body.edit-modal-open { overflow: hidden !important; }
 
 
         let memoPdfInvoiceNo = '';   // PDF ফাইলের নামের জন্য — এখন যে মেমো ভিউ হচ্ছে তার ইনভয়েস নং
+        let memoCurrentInvoiceId = '';   // মেমো ভিউ থেকে "এডিট করুন"-এর জন্য — এখন যে ইনভয়েস দেখা হচ্ছে তার id
+
+        // মেমো ভিউ থেকে সরাসরি ইনভয়েস এডিট — মেমো বন্ধ করে একই এডিট পপ-আপ (openSalesModal) খোলা হয়।
+        // স্টক ফেরত ও বাকির হিসাব এডিট সেভের আগের নিয়মেই হয় (নতুন কোনো হিসাব এখানে নেই)।
+        function editInvoiceFromMemo() {
+            const id = memoCurrentInvoiceId;
+            if (!id || !(invoices || []).some(i => i.id === id)) { alert('এই ইনভয়েসটি পাওয়া যায়নি।'); return; }
+            closeModal('cashMemoModal');
+            openSalesModal(id);
+        }
+
+        // ইনভয়েস সেভ/এডিটের পর কাস্টমার লেজার খোলা থাকলে সেটা নতুন তথ্য দিয়ে আবার আঁকা হয়
+        function refreshOpenLedgerIfVisible() {
+            const m = document.getElementById('customerLedgerModal');
+            if (!m || m.style.display !== 'flex') return;
+            const sel = document.getElementById('ledgerRetailerSelect');
+            if (sel && sel.value !== '') showCustomerLedger();
+        }
 
         // বাইরের লাইব্রেরি (PDF বানানোর জন্য) শুধু PDF বাটনে প্রথমবার চাপলেই লোড হয়, অ্যাপ খুলতে বাড়তি সময় লাগে না
         function loadScriptOnce(src) {
@@ -5970,6 +5990,7 @@ body.edit-modal-open { overflow: hidden !important; }
             const inv = invoices.find(i => i.id === id);
             if (!inv) return;
             memoPdfInvoiceNo = String(inv.invoiceNo || '');
+            memoCurrentInvoiceId = inv.id;
             const retObj = resolveRetailerForInvoice(inv);
 
             const buyerCopyHTML = buildMemoCopyHTML(inv, retObj, 'ক্রেতার কপি', false);
