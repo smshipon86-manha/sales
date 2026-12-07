@@ -1628,6 +1628,7 @@ body.edit-modal-open { overflow: hidden !important; }
                     <li><a data-slug="CustomerLedger" onclick="openCustomerLedgerModal()">কাস্টমারের লেজার</a></li>
                     <li><a data-slug="StockLog" onclick="openStockLogReportModal()">স্টক যোগের ইতিহাস</a></li>
                     <li><a data-slug="CollectionReport" onclick="openCollectionReportModal()">কালেকশন রিপোর্ট</a></li>
+                    <li id="menuHalkhataLi"><a data-slug="Halkhata" onclick="openHalkhataReportModal()">হালখাতা</a></li>
                 </ul>
             </li>
             <li class="has-dropdown">
@@ -1805,6 +1806,22 @@ body.edit-modal-open { overflow: hidden !important; }
     </div>
 
     <!-- ক্যাশ ফ্লো রিপোর্ট -->
+    <!-- হালখাতা রিপোর্ট -->
+    <div class="modal-overlay" id="halkhataReportModal">
+        <div class="modal-box" style="width: 1050px; max-width: 98vw;">
+            <div class="modal-header">
+                <h3>📅 হালখাতা — রিটেইলারদের হালখাতার তারিখ</h3>
+                <span class="close-btn" onclick="closeModal('halkhataReportModal')">&times;</span>
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px;">
+                <div class="form-group" style="min-width:220px; margin:0;"><label>রুট</label><select id="halkhataRouteFilter" onchange="renderHalkhataReport()"></select></div>
+                <button class="btn-submit" style="width:auto;" onclick="loadHalkhataReport(true)">🔄 রিফ্রেশ</button>
+            </div>
+            <div id="halkhataSummary" style="font-size:13px; color:#444; margin-bottom:8px;"></div>
+            <div style="overflow-x:auto;" id="halkhataResult"></div>
+        </div>
+    </div>
+
     <div class="modal-overlay" id="cashFlowReportModal">
         <div class="modal-box" style="width: 1150px; max-width: 98vw;">
             <div class="modal-header">
@@ -2740,7 +2757,7 @@ body.edit-modal-open { overflow: hidden !important; }
         // অ্যাপের সেটিংস — এখন পর্যন্ত শুধু ড্যাশবোর্ডের "মোট স্টকের মূল্য" কার্ডে
         // MRP থেকে কত শতাংশ বাদ দেওয়া হবে তা রাখা হয় (ডিফল্ট ১৫%, আগের হার্ডকোড করা
         // মানের সাথে মিল রেখে — পুরোনো ব্যবহারকারীদের জন্য আচরণ অপরিবর্তিত থাকে)।
-        const DEFAULT_APP_SETTINGS = { stockValueDeductionPercent: 15, lowStockThreshold: 3, customerNote: '' };
+        const DEFAULT_APP_SETTINGS = { stockValueDeductionPercent: 15, lowStockThreshold: 3, customerNote: '', halkhataEnabled: true };
         let appSettings = { ...DEFAULT_APP_SETTINGS };
         let invoices = [];
         let selectedInvoiceItems = [];
@@ -2861,6 +2878,7 @@ body.edit-modal-open { overflow: hidden !important; }
                         stockLogs = Array.isArray(data.stockLogs) ? data.stockLogs : [];
                         products = Array.isArray(data.products) ? data.products : defaultProducts;
                         appSettings = (data.appSettings && typeof data.appSettings === 'object') ? { ...DEFAULT_APP_SETTINGS, ...data.appSettings } : { ...DEFAULT_APP_SETTINGS };
+                    try { applyHalkhataVisibility(); } catch (e) {}
                         // আসল ডেটা সফলভাবে লোড হয়ে গেছে — এখন থেকে সেভ/সিঙ্ক
                         // করা নিরাপদ, কারণ লোকাল মেমোরি আর ফায়ারবেজের ডেটা
                         // একই অবস্থায় আছে।
@@ -3708,6 +3726,8 @@ body.edit-modal-open { overflow: hidden !important; }
             document.getElementById('settingsLowStockThreshold').value = getLowStockThreshold();
             document.getElementById('settingsCustomerNote').value = String(appSettings?.customerNote || '');
             updateSettingsNoteCounter();
+            document.getElementById('settingsHalkhataEnabled').checked = appSettings?.halkhataEnabled !== false;
+            updateHalkhataSwitchLabel();
         }
 
         async function saveSettings() {
@@ -3725,11 +3745,13 @@ body.edit-modal-open { overflow: hidden !important; }
                 return;
             }
             const note = document.getElementById('settingsCustomerNote').value.replace(/\r\n/g, '\n').trim();
+            const halkhataOn = document.getElementById('settingsHalkhataEnabled').checked;
             const oldSettings = { ...appSettings };
-            appSettings = { ...appSettings, stockValueDeductionPercent: percent, lowStockThreshold: threshold, customerNote: note };
+            appSettings = { ...appSettings, stockValueDeductionPercent: percent, lowStockThreshold: threshold, customerNote: note, halkhataEnabled: halkhataOn };
             if (!(await syncToFirebase())) { appSettings = oldSettings; return; }
             updateDashboardStats();
             try { if (typeof renderStocks === 'function') renderStocks(); } catch (e) {}
+            try { applyHalkhataVisibility(); } catch (e) {}
             closeModal('settingsModal');
             showSaveToast('সেটিংস সফলভাবে সংরক্ষণ হয়েছে');
         }
@@ -11841,6 +11863,133 @@ function renderStockMultiProductList() {
         return labels[catFilter] || 'কার কাছে/কোম্পানি';
     }
 
+    // ================= হালখাতা (রিপোর্ট মেনু) =================
+    // SPO অ্যাপ প্রতিটি রিটেইলারের হালখাতার ১ বা ২টি তারিখ 'halkhata_dates' কালেকশনে জমা দেয় (রিটেইলার প্রতি ১টা ডকুমেন্ট)।
+    // এখানে শুধু মেনু খুললে (বা রিফ্রেশ চাপলে) সেগুলো একবার পড়া হয় — অ্যাপ খোলার রিড বাড়ে না।
+    let halkhataDocs = [];
+
+    function isHalkhataEnabled() { return !(appSettings && appSettings.halkhataEnabled === false); }
+
+    function applyHalkhataVisibility() {
+        const li = document.getElementById('menuHalkhataLi');
+        if (li) li.style.display = isHalkhataEnabled() ? '' : 'none';
+    }
+
+    function updateHalkhataSwitchLabel() {
+        const cb = document.getElementById('settingsHalkhataEnabled');
+        const lb = document.getElementById('settingsHalkhataState');
+        if (cb && lb) { lb.textContent = cb.checked ? 'চালু' : 'বন্ধ'; lb.style.color = cb.checked ? '#2e7d4f' : '#b42318'; }
+    }
+
+    function halkhataFmtDate(iso) {
+        return iso ? toBanglaNumber(String(iso).split('-').reverse().join('/')) : '';
+    }
+
+    function halkhataDaysLeft(iso) {
+        const t = new Date(getLocalISODate() + 'T00:00:00');
+        const d = new Date(iso + 'T00:00:00');
+        return Math.round((d - t) / 86400000);
+    }
+
+    function halkhataDaysLabel(n) {
+        if (n === 0) return 'আজ';
+        if (n > 0) return 'আর ' + toBanglaNumber(n) + ' দিন';
+        return toBanglaNumber(-n) + ' দিন আগে শেষ';
+    }
+
+    function halkhataDaysColor(n) {
+        if (n < 0) return { bg: '#eeeeee', fg: '#666' };
+        if (n === 0) return { bg: '#fde8e6', fg: '#b42318' };
+        if (n <= 7) return { bg: '#fff1de', fg: '#b45309' };
+        return { bg: '#e6f4ea', fg: '#1e6b3a' };
+    }
+
+    async function openHalkhataReportModal() {
+        if (!isHalkhataEnabled()) { alert('হালখাতা অপশন এখন বন্ধ আছে। সেটিংস থেকে চালু করুন।'); return; }
+        if (!checkConnectionOrAlert()) return;
+        document.getElementById('halkhataReportModal').style.display = 'flex';
+        await loadHalkhataReport(false);
+    }
+
+    async function loadHalkhataReport(force) {
+        const box = document.getElementById('halkhataResult');
+        box.innerHTML = '<div style="padding:20px; color:#666;">লোড হচ্ছে...</div>';
+        try {
+            const snap = await db.collection('halkhata_dates').get();
+            halkhataDocs = snap.docs.map(d => ({ docId: d.id, ...d.data() }));
+        } catch (e) {
+            console.error('halkhata load error:', e);
+            const perm = e && (/permission/i.test(String(e.code || '')) || /permission/i.test(String(e.message || '')));
+            box.innerHTML = '<div style="padding:20px; color:#b42318; font-weight:bold;">' + (perm
+                ? 'হালখাতার তথ্য পড়ার অনুমতি নেই — Firestore Rules-এ halkhata_dates যোগ করে Publish করুন।'
+                : 'তথ্য লোড করা যায়নি — ইন্টারনেট ঠিক করে আবার রিফ্রেশ চাপুন।') + '</div>';
+            document.getElementById('halkhataSummary').textContent = '';
+            return;
+        }
+        const sel = document.getElementById('halkhataRouteFilter');
+        const prev = sel.value;
+        const routeSet = new Set();
+        halkhataDocs.forEach(d => { const rr = halkhataResolveRetailer(d); if (rr.route) routeSet.add(rr.route); });
+        sel.innerHTML = '<option value="">-- সব রুট --</option>' + Array.from(routeSet).sort().map(r => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
+        if (prev && routeSet.has(prev)) sel.value = prev;
+        renderHalkhataReport();
+    }
+
+    // রিটেইলারের বর্তমান নাম/রুট অ্যাডমিন ডাটা থেকে নেওয়া হয়; পাওয়া না গেলে SPO-র জমা দেওয়ার সময়ের নাম/রুট
+    function halkhataResolveRetailer(d) {
+        const cur = (retailers || []).find(r => r && r.id === d.retailerId);
+        return {
+            name: (cur && (cur.trader || cur.name)) || d.retailerTrader || d.retailerName || '',
+            sub: (cur && cur.name) || d.retailerName || '',
+            route: (cur && cur.route) || d.route || ''
+        };
+    }
+
+    function renderHalkhataReport() {
+        const routeFilter = document.getElementById('halkhataRouteFilter').value;
+        const rows = halkhataDocs
+            .filter(d => Array.isArray(d.dates) && d.dates.length)
+            .map(d => {
+                const rr = halkhataResolveRetailer(d);
+                const dates = d.dates.slice().sort();
+                const lefts = dates.map(halkhataDaysLeft);
+                const upcoming = lefts.filter(n => n >= 0);
+                const nearest = upcoming.length ? Math.min(...upcoming) : null;
+                return { d, rr, dates, lefts, nearest, lastPast: Math.max(...lefts) };
+            })
+            .filter(x => !routeFilter || x.rr.route === routeFilter);
+        rows.sort((a, b) => {
+            if (a.nearest !== null && b.nearest !== null) return a.nearest - b.nearest;
+            if (a.nearest !== null) return -1;
+            if (b.nearest !== null) return 1;
+            return b.lastPast - a.lastPast;
+        });
+        const soon = rows.filter(x => x.nearest !== null && x.nearest <= 7).length;
+        document.getElementById('halkhataSummary').innerHTML =
+            'মোট রিটেইলার: <b>' + toBanglaNumber(rows.length) + '</b> · আগামী ৭ দিনের মধ্যে হালখাতা: <b>' + toBanglaNumber(soon) + '</b>';
+        const box = document.getElementById('halkhataResult');
+        if (!rows.length) { box.innerHTML = '<div style="padding:20px; color:#666;">এখনো কোনো হালখাতার তারিখ জমা দেওয়া হয়নি।</div>'; return; }
+        const dateCell = (iso, n) => {
+            if (!iso) return '<span style="color:#999;">—</span>';
+            const c = halkhataDaysColor(n);
+            return '<div style="white-space:nowrap; font-weight:bold;">' + halkhataFmtDate(iso) + '</div>' +
+                '<span style="display:inline-block; margin-top:3px; padding:1px 8px; border-radius:10px; font-size:11.5px; background:' + c.bg + '; color:' + c.fg + ';">' + halkhataDaysLabel(n) + '</span>';
+        };
+        const body = rows.map((x, i) => {
+            const c = x.nearest !== null ? halkhataDaysColor(x.nearest) : halkhataDaysColor(-1);
+            const nearestText = x.nearest !== null ? halkhataDaysLabel(x.nearest) : 'শেষ হয়েছে';
+            return '<tr>' +
+                '<td>' + toBanglaNumber(i + 1) + '</td>' +
+                '<td>' + escapeHtml(x.rr.route) + '</td>' +
+                '<td><b>' + escapeHtml(x.rr.name) + '</b>' + (x.rr.sub && x.rr.sub !== x.rr.name ? '<div style="font-size:12px; color:#666;">' + escapeHtml(x.rr.sub) + '</div>' : '') + '</td>' +
+                '<td>' + dateCell(x.dates[0], x.lefts[0]) + '</td>' +
+                '<td>' + dateCell(x.dates[1], x.lefts[1]) + '</td>' +
+                '<td style="text-align:center;"><span style="display:inline-block; padding:4px 12px; border-radius:12px; font-weight:bold; background:' + c.bg + '; color:' + c.fg + ';">' + nearestText + '</span></td>' +
+                '</tr>';
+        }).join('');
+        box.innerHTML = '<table class="data-table"><thead><tr><th>#</th><th>রুট</th><th>রিটেইলার</th><th>হালখাতার তারিখ ১</th><th>হালখাতার তারিখ ২</th><th>কত দিন বাকি</th></tr></thead><tbody>' + body + '</tbody></table>';
+    }
+
     async function openCashFlowReportModal() {
         if (!checkConnectionOrAlert()) return;
         if (!(await ensureCashExpensesLoaded())) { alert('ক্যাশের তথ্য লোড করা যায়নি — ইন্টারনেট ঠিক করে আবার চেষ্টা করুন।'); return; }
@@ -12326,6 +12475,13 @@ function renderStockMultiProductList() {
         #settingsModal .st-unit { font-weight: bold; color: #2c3a32; }
         #settingsModal textarea { width: 100%; box-sizing: border-box; min-height: 84px; padding: 9px 10px; border: 1px solid #bfd0c5; border-radius: 8px; font-family: inherit; font-size: 14px; resize: vertical; }
         #settingsModal .st-count { text-align: right; font-size: 11px; color: #889; margin-top: 3px; }
+        #settingsModal .st-switch { position: relative; display: inline-block; width: 52px; height: 28px; flex-shrink: 0; }
+        #settingsModal .st-switch input { opacity: 0; width: 0; height: 0; }
+        #settingsModal .st-slider { position: absolute; inset: 0; background: #b8c2bc; border-radius: 28px; cursor: pointer; transition: .2s; }
+        #settingsModal .st-slider:before { content: ""; position: absolute; height: 22px; width: 22px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+        #settingsModal .st-switch input:checked + .st-slider { background: #2e7d4f; }
+        #settingsModal .st-switch input:checked + .st-slider:before { transform: translateX(24px); }
+        #settingsModal .st-state { font-weight: bold; min-width: 40px; }
     </style>
     <div class="modal-overlay" id="settingsModal">
         <div class="modal-box st-box">
@@ -12364,6 +12520,22 @@ function renderStockMultiProductList() {
                         <textarea id="settingsCustomerNote" maxlength="400" placeholder="যেমন: বিক্রিত মাল ফেরত নেওয়া হয় না। বাকির টাকা নির্দিষ্ট সময়ে পরিশোধ করুন।" oninput="updateSettingsNoteCounter()"></textarea>
                         <div class="st-count" id="settingsCustomerNoteCount"></div>
                         <div class="st-help">এই লেখা শুধু ইনভয়েসের "ক্রেতার কপি"-তে স্বাক্ষরের নিচে দেখাবে, বিক্রেতার কপিতে নয়। যতবার ইচ্ছা বদলাতে পারবেন, ফাঁকা রাখলে কিছুই ছাপা হবে না।</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="st-section">
+                <div class="st-section-head">📅 হালখাতা</div>
+                <div class="st-section-body">
+                    <div class="st-item">
+                        <div class="st-row" style="justify-content: space-between;">
+                            <label class="st-label" style="margin:0;" for="settingsHalkhataEnabled">হালখাতা</label>
+                            <div class="st-row">
+                                <span class="st-state" id="settingsHalkhataState">চালু</span>
+                                <label class="st-switch"><input type="checkbox" id="settingsHalkhataEnabled" onchange="updateHalkhataSwitchLabel()"><span class="st-slider"></span></label>
+                            </div>
+                        </div>
+                        <div class="st-help">বন্ধ করলে SPO অ্যাপের "হালখাতার তারিখ জমা দিন" বাটন এবং এই অ্যাপের রিপোর্ট মেনুর "হালখাতা" লুকিয়ে যাবে। আগে জমা দেওয়া তারিখ মুছে যায় না, আবার চালু করলে সবকিছু ফিরে আসবে।</div>
                     </div>
                 </div>
             </div>
