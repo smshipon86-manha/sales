@@ -2508,6 +2508,7 @@ body.edit-modal-open { overflow: hidden !important; }
                 <div style="font-size:12px; color:#666; margin-bottom:8px;">CSV ফরম্যাট (এই ক্রমে): আইডি, রুট, ট্রেডার্সের নাম, তারিখ, আগের বাকির পরিমাণ, ব্যক্তির নাম। <b>আইডি কলামটা স্পর্শ করবেন না</b> — নাম/বানানে সামান্য ভুল থাকলেও আইডি দিয়ে সঠিক রিটেইলার নির্ভুলভাবে খুঁজে পাওয়া যাবে। "নমুনা CSV" ডাউনলোড করলে আপনার সব রিটেইলারের নামসহ ফাইল পাবেন, শুধু টাকার ঘর ভরে আপলোড করলেই হবে। <b style="color:#c0392b;">⚠️ Excel-এ এডিট করার পর সেভ করার সময় অবশ্যই "CSV UTF-8 (Comma delimited)" ফরম্যাট বেছে নিন — সাধারণ "CSV" ফরম্যাটে সেভ করলে বাংলা লেখা নষ্ট হয়ে যেতে পারে।</b></div>
                 <input type="file" id="openingDueCsvInput" accept=".csv" onchange="importOpeningDueFromCSV(this.files[0])">
                 <button class="btn-action btn-view" style="margin-left:8px;" onclick="downloadCSVTemplate('openingDue')">নমুনা CSV</button>
+                <div id="openingDueCsvResult" role="status" hidden style="margin-top:8px;white-space:pre-wrap;max-height:160px;overflow:auto;font-size:13px;"></div>
             </div>
         </div>
     </div>
@@ -2546,6 +2547,7 @@ body.edit-modal-open { overflow: hidden !important; }
                 <div style="font-size:12px; color:#666; margin-bottom:8px;">CSV ফরম্যাট (এই ক্রমে): আইডি, রুট, ট্রেডার্সের নাম, ক্রেডিট লিমিট (টাকা), ব্যক্তির নাম। <b>আইডি কলামটা স্পর্শ করবেন না</b> — নাম/বানানে সামান্য ভুল থাকলেও আইডি দিয়ে সঠিক রিটেইলার নির্ভুলভাবে খুঁজে পাওয়া যাবে। "নমুনা CSV" ডাউনলোড করলে আপনার সব রিটেইলারের নামসহ ফাইল পাবেন, শুধু টাকার ঘর ভরে আপলোড করলেই হবে। <b style="color:#c0392b;">⚠️ Excel-এ এডিট করার পর সেভ করার সময় অবশ্যই "CSV UTF-8 (Comma delimited)" ফরম্যাট বেছে নিন — সাধারণ "CSV" ফরম্যাটে সেভ করলে বাংলা লেখা নষ্ট হয়ে যেতে পারে।</b></div>
                 <input type="file" id="creditLimitCsvInput" accept=".csv" onchange="importCreditLimitFromCSV(this.files[0])">
                 <button class="btn-action btn-view" style="margin-left:8px;" onclick="downloadCSVTemplate('creditLimit')">নমুনা CSV</button>
+                <div id="creditLimitCsvResult" role="status" hidden style="margin-top:8px;white-space:pre-wrap;max-height:160px;overflow:auto;font-size:13px;"></div>
             </div>
         </div>
     </div>
@@ -2760,6 +2762,11 @@ body.edit-modal-open { overflow: hidden !important; }
         const DEFAULT_APP_SETTINGS = { stockValueDeductionPercent: 15, lowStockThreshold: 3, customerNote: '', halkhataEnabled: true };
         let appSettings = { ...DEFAULT_APP_SETTINGS };
         let invoices = [];
+        let invoiceDocuments = [];
+        let embeddedInvoices = [];
+        let embeddedInvoiceRevision = 0;
+        const archivedInvoicesById = new Map();
+        let archivedInvoiceBeingEdited = null;
         let selectedInvoiceItems = [];
 
         let badge, text;
@@ -2772,7 +2779,7 @@ body.edit-modal-open { overflow: hidden !important; }
         let invoicesUnsubscribe = null;
         let onlineOrdersUnsubscribe = null;
         let onlineOrders = []; // এসআর-এর পাঠানো অনলাইন অর্ডারের তালিকা
-        let currentConvertingOnlineOrderId = null; // ইনভয়েসে রূপান্তর করার সময় কোন অনলাইন অর্ডার থেকে হচ্ছে তা মনে রাখা
+        let currentConvertingOnlineOrder = null; // যে অনলাইন অর্ডার থেকে ইনভয়েসের ফর্মটি খোলা হয়েছে
         // ফায়ারবেজ থেকে routes/products/stocks/retailers একবার সম্পূর্ণ লোড
         // হওয়ার আগে যদি কোনো সেভ-অ্যাকশন (ইনভয়েস/রিটেইলার/কালেকশন যেকোনো
         // কিছু) চাপা পড়ে, তাহলে syncToFirebase() লোকাল মেমোরির অসম্পূর্ণ/খালি
@@ -2842,6 +2849,73 @@ body.edit-modal-open { overflow: hidden !important; }
         }
         function showExternalChangeProtection() { alert('⚠️ অন্য ডিভাইস/ব্রাউজার থেকে ডাটা পরিবর্তন হয়েছে। নিরাপত্তার জন্য এই ডিভাইসের পুরোনো ডাটা Firebase-এর ওপর লেখা হয়নি। পেজটি রিফ্রেশ করে সর্বশেষ ডাটা লোড করুন, তারপর আপনার পরিবর্তন আবার করুন।'); }
 
+        function getInvoiceDocumentId(value) {
+            const id = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value;
+            if (typeof id !== 'string' || !id.trim() || id.includes('/') || id === '.' || id === '..' || /^__[\s\S]*__$/.test(id)) return '';
+            return id.length <= 500 || new TextEncoder().encode(id).length <= 1500 ? id : '';
+        }
+
+        // পুরোনো ইনভয়েস শুধু পড়ে দেখানো হয়। একই আইডির আলাদা ডকুমেন্ট থাকলে সেটিই ব্যবহার হয়।
+        function rebuildInvoiceList() {
+            const current = invoiceDocuments.map(({ id, data }) => ({ ...data, id }));
+            archivedInvoicesById.clear();
+            if (embeddedInvoices.length === 0) {
+                invoices = current;
+                return;
+            }
+
+            const currentIds = new Set();
+            for (const { id, data } of invoiceDocuments) {
+                currentIds.add(id);
+                const storedId = getInvoiceDocumentId(data.id);
+                if (storedId) currentIds.add(storedId);
+            }
+            embeddedInvoices.forEach((data, index) => {
+                if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+                const documentId = getInvoiceDocumentId(data.id);
+                if (documentId && currentIds.has(documentId)) return;
+                // স্ল্যাশসহ এই আইডিটি শুধু মেমো ও রিপোর্টে সারি চেনার জন্য।
+                const viewId = documentId || '@legacy-invoice/' + embeddedInvoiceRevision + '-' + index;
+                archivedInvoicesById.set(viewId, { data, documentId });
+            });
+            const older = Array.from(archivedInvoicesById, ([id, { data }]) => ({
+                ...data, id, items: Array.isArray(data.items) ? data.items.filter(item => item && typeof item === 'object') : []
+            }));
+            invoices = current.concat(older);
+        }
+
+        function loadEmbeddedInvoices(value) {
+            const hadEmbeddedInvoices = embeddedInvoices.length > 0;
+            embeddedInvoices = Array.isArray(value) ? value : [];
+            if (!hadEmbeddedInvoices && embeddedInvoices.length === 0) return false;
+            embeddedInvoiceRevision++;
+            if (!invoicesFirstLoadDone) return false;
+            rebuildInvoiceList();
+            return true;
+        }
+
+        function showInvoiceWithoutId() {
+            alert('এই পুরোনো ইনভয়েসে ব্যবহারযোগ্য আইডি নেই। মেমো ও রিপোর্টে এটি দেখা যাবে।');
+        }
+
+        // পুরোনো ইনভয়েসে ব্যবহারকারী নিজে পরিবর্তন করলে তবেই আলাদা ডকুমেন্ট তৈরি হতে পারে।
+        async function checkArchivedInvoiceBeforeSave(transaction, appData, archived) {
+            if (!archived.documentId) throw new Error('__ARCHIVE_INVOICE_ID_MISSING__');
+            const rows = Array.isArray(appData.invoices) ? appData.invoices : [];
+            let latest;
+            for (let index = rows.length - 1; index >= 0; index--) {
+                if (getInvoiceDocumentId(rows[index]?.id) === archived.documentId) {
+                    latest = rows[index];
+                    break;
+                }
+            }
+            if (!latest || JSON.stringify(stableObject(latest)) !== JSON.stringify(stableObject(archived.data))) {
+                throw new Error('__EXTERNAL_CHANGE__');
+            }
+            const ref = db.collection('sales_invoices').doc(archived.documentId);
+            if ((await transaction.get(ref)).exists) throw new Error('__EXTERNAL_CHANGE__');
+        }
+
         function initAppData() {
             const systemDate = getCurrentBanglaDate();
             document.getElementById('currentDate').innerText = systemDate;
@@ -2865,8 +2939,9 @@ body.edit-modal-open { overflow: hidden !important; }
             firestoreUnsubscribe = db.collection("sales_system").doc("appData")
                 .onSnapshot((doc) => {
                     isConnectedToDB = true; // ডাটাবেজ কানেক্টেড হলে স্ট্যাটাস ট্রু হবে
+                    const data = doc.data();
+                    const archiveViewUpdated = loadEmbeddedInvoices(data?.invoices);
                     if (doc.exists) {
-                        const data = doc.data();
                         lastServerCoreHash = getCoreDataHash(data);
                         serverDataWasLoaded = true;
                         // An explicitly saved empty array is valid. Defaults are used only
@@ -2918,45 +2993,17 @@ body.edit-modal-open { overflow: hidden !important; }
                         // One-time migration: store ratio-based per-piece prices for
                         // existing products that were previously carton-price only.
                         if (productPricingChanged || retailerIdsAdded) syncToFirebase();
-
-                        // এক-বারের মাইগ্রেশন: পুরোনো সিস্টেমে ইনভয়েসগুলো এই একই
-                        // ডকুমেন্টের ভেতরে "invoices" নামের একটা array হিসেবে জমা
-                        // থাকত। এখন থেকে প্রতিটা ইনভয়েস "sales_invoices" নামের
-                        // আলাদা কালেকশনে নিজের ডকুমেন্টে থাকবে। যদি পুরোনো array-তে
-                        // কোনো ডাটা থেকে থাকে, সেগুলো একবার নতুন জায়গায় কপি করে
-                        // পুরোনো ফিল্ডটা মুছে দেওয়া হচ্ছে।
-                        if (Array.isArray(data.invoices) && data.invoices.length > 0) {
-                            const oldInvoices = data.invoices.filter(inv => inv && inv.id);
-                            // Firestore batch-এ একসাথে সর্বোচ্চ ৫০০টা write করা যায় --
-                            // পুরোনো invoice সংখ্যা ৫০০-র বেশি হলে আগে একটামাত্র batch দিয়ে
-                            // migration করলে পুরোটাই ব্যর্থ হয়ে যেত। তাই এখন ৪৫০টা করে
-                            // ছোট ছোট ভাগে (chunk) ভাগ করে একে একে commit করা হচ্ছে।
-                            const CHUNK_SIZE = 450;
-                            const chunks = [];
-                            for (let i = 0; i < oldInvoices.length; i += CHUNK_SIZE) {
-                                chunks.push(oldInvoices.slice(i, i + CHUNK_SIZE));
-                            }
-                            let migrationChain = Promise.resolve();
-                            chunks.forEach(chunk => {
-                                migrationChain = migrationChain.then(() => {
-                                    const batch = db.batch();
-                                    chunk.forEach(inv => {
-                                        batch.set(db.collection("sales_invoices").doc(inv.id), inv);
-                                    });
-                                    return batch.commit();
-                                });
-                            });
-                            migrationChain.then(() => {
-                                return db.collection("sales_system").doc("appData")
-                                    .update({ invoices: firebase.firestore.FieldValue.serverTimestamp() });
-                            }).catch(err => console.error("Invoice migration error:", err));
-                        }
                     } else {
                         serverDataWasLoaded = false;
                         lastServerCoreHash = null;
                         lastServerCoreData = null;
                         initialDataLoaded = false;
                         alert('⚠️ Firebase-এর মূল appData ডকুমেন্ট পাওয়া যাচ্ছে না। নিরাপত্তার জন্য কোনো default/খালি ডাটা Firebase-এ লেখা হয়নি।');
+                    }
+                    if (archiveViewUpdated) {
+                        renderTodayInvoices();
+                        renderSavedInvoices();
+                        refreshOpenLedgerIfVisible();
                     }
                     updateConnectionIndicator(navigator.onLine && isConnectedToDB,
                         (navigator.onLine && isConnectedToDB) ? "অনলাইনে সংযুক্ত" : "অফলাইন");
@@ -2974,16 +3021,20 @@ body.edit-modal-open { overflow: hidden !important; }
             }
 
             // ইনভয়েসের জন্য আলাদা লাইভ শোনার ব্যবস্থা — এখন থেকে ইনভয়েস
-            // "sales_invoices" কালেকশন থেকে আলাদাভাবে লোড হবে
+            // পুরোনো তালিকার সাথে মেলানোর আগে আলাদা ইনভয়েসের সার্ভার তালিকা নিশ্চিত করি।
             invoicesUnsubscribe = db.collection("sales_invoices")
-                .onSnapshot((snapshot) => {
-                    invoices = snapshot.docs.map(d => d.data());
+                .onSnapshot({ includeMetadataChanges: true }, (snapshot) => {
+                    if (!invoicesFirstLoadDone && snapshot.metadata.fromCache) return;
+                    if (invoicesFirstLoadDone && snapshot.docChanges().length === 0) return;
+                    invoiceDocuments = snapshot.docs.map(doc => ({ id: doc.id, data: doc.data() }));
                     invoicesFirstLoadDone = true;
+                    rebuildInvoiceList();
                     scheduleRenamedProductRepair();
                     renderTodayInvoices();
                     renderSavedInvoices();
                     renderCustomerDueReport();
                     updateDashboardStats();
+                    refreshOpenLedgerIfVisible();
                 }, (error) => {
                     console.error("Invoices listener error:", error);
                 });
@@ -3125,9 +3176,15 @@ body.edit-modal-open { overflow: hidden !important; }
                 lastServerCoreHash = null;
                 lastServerCoreData = null;
                 invoicesFirstLoadDone = false;
+                invoices = [];
+                invoiceDocuments = [];
+                embeddedInvoices = [];
+                archivedInvoicesById.clear();
+                archivedInvoiceBeingEdited = null;
                 collectionsFirstLoadDone = false;
                 onlineOrdersFirstLoadDone = false;
                 onlineCollectionsFirstLoadDone = false;
+                currentConvertingOnlineOrder = null;
                 onlineOrders = [];
                 onlineCollections = [];
                 retailerCollectionsLive = [];
@@ -3227,30 +3284,28 @@ body.edit-modal-open { overflow: hidden !important; }
         // কাউন্টার ডকুমেন্ট থেকে পরমাণু (atomic) ভাবে একটা নম্বর "claim"
         // করা হয় -- Firestore নিজেই নিশ্চিত করে দুজন একসাথে চেষ্টা করলেও
         // কখনো একই নম্বর দুইজনকে দেওয়া হবে না।
+        function getHighestInvoiceNumber() {
+            return invoices.reduce((max, inv) => {
+                const number = parseInt(String(inv.invoiceNo || '').replace(/\D/g, ''), 10);
+                return Number.isFinite(number) && number > max ? number : max;
+            }, 0);
+        }
+
+        function getNextInvoiceNumber(counterDoc) {
+            const storedNumber = counterDoc.data()?.lastNumber;
+            return Math.max(Number.isFinite(storedNumber) ? storedNumber : 0, getHighestInvoiceNumber()) + 1;
+        }
+
+        function formatInvoiceNumber(number) {
+            return 'INV-' + String(number).padStart(3, '0');
+        }
+
         async function claimNextInvoiceNumber() {
             const counterRef = db.collection('sales_system').doc('invoiceCounter');
             try {
                 const nextNumber = await db.runTransaction(async (transaction) => {
                     const counterDoc = await transaction.get(counterRef);
-                    let current = 0;
-                    if (counterDoc.exists && typeof counterDoc.data().lastNumber === 'number') {
-                        current = counterDoc.data().lastNumber;
-                    } else {
-                        // কাউন্টার ডকুমেন্ট এই প্রথমবার তৈরি হচ্ছে -- এখন পর্যন্ত থাকা
-                        // সবচেয়ে বড় ইনভয়েস নম্বর থেকে গণনা শুরু করা হচ্ছে, যাতে
-                        // পুরোনো ইনভয়েসের সাথে নম্বর সাংঘর্ষিক না হয়।
-                        current = (invoices || []).reduce((max, inv) => {
-                            const n = parseInt(String(inv.invoiceNo || '').replace(/\D/g, ''), 10);
-                            return Number.isFinite(n) && n > max ? n : max;
-                        }, 0);
-                    }
-                    // [সংশোধন ১৬ক] কাউন্টার কোনো কারণে পিছিয়ে থাকলেও (যেমন আগে ফলব্যাকে
-                    // বানানো নম্বর) বিদ্যমান সবচেয়ে বড় নম্বরের পরেরটাই দেওয়া হয়।
-                    const localMax = (invoices || []).reduce((max, inv) => {
-                        const n = parseInt(String(inv.invoiceNo || '').replace(/\D/g, ''), 10);
-                        return Number.isFinite(n) && n > max ? n : max;
-                    }, 0);
-                    const next = Math.max(current, localMax) + 1;
+                    const next = getNextInvoiceNumber(counterDoc);
                     transaction.set(counterRef, { lastNumber: next }, { merge: true });
                     return next;
                 });
@@ -3293,12 +3348,13 @@ body.edit-modal-open { overflow: hidden !important; }
             for (let attempt = 0; attempt < 3; attempt++) {
                 try {
                     const snap = await invoiceRef.get({ source: 'server' });
-                    return (snap.exists && snap.data() && snap.data().saveToken === token) ? 'yes' : 'no';
+                    const saved = snap.data();
+                    return saved?.saveToken === token ? { state: 'yes', invoiceNo: saved.invoiceNo } : { state: 'no' };
                 } catch (e) {
                     await new Promise(r => setTimeout(r, 1500));
                 }
             }
-            return 'unknown';
+            return { state: 'unknown' };
         }
 
         // [নতুন] ইনভয়েসের মতো একই কৌশল — কালেকশন ও ক্যাশ খরচ সেভেও ব্যবহারের
@@ -3321,7 +3377,28 @@ body.edit-modal-open { overflow: hidden !important; }
             return 'unknown';
         }
 
-        function saveInvoiceAndSyncAtomic(invoiceObj, linkedCollectionEntry, onlineOrderId) {
+        const onlineOrderSaveMessages = new Map([
+            ['__ORDER_MISSING__', 'অনলাইন অর্ডারটি পাওয়া যাচ্ছে না। তালিকা থেকে আবার দেখুন।'],
+            ['__ORDER_ALREADY_INVOICED__', 'এই অনলাইন অর্ডারটি আগেই ইনভয়েস হয়েছে।'],
+            ['__ORDER_NOT_PENDING__', 'অনলাইন অর্ডারটি বাতিল বা সম্পন্ন হয়েছে। ফর্ম থেকে ইনভয়েস সেভ হয়নি।'],
+            ['__ORDER_CHANGED__', 'ফর্ম খোলার পরে অর্ডারের তথ্য বদলেছে। অর্ডারটি আবার খুলে যাচাই করুন।']
+        ]);
+
+        function getOnlineOrderSaveError(order) {
+            if (!order) return '__ORDER_MISSING__';
+            if (order.status === 'invoiced' || order.invoiceId) return '__ORDER_ALREADY_INVOICED__';
+            return order.status && order.status !== 'pending' ? '__ORDER_NOT_PENDING__' : null;
+        }
+
+        function getOnlineOrderInvoiceDetails(order) {
+            const items = Array.isArray(order.items) ? order.items : [];
+            return JSON.stringify([
+                order.route || '', order.retailerId || '', order.retailerTrader || '',
+                items.map(item => [item?.productName, item?.cartonQty || '', item?.pieceQty || ''])
+            ]);
+        }
+
+        function saveInvoiceAndSyncAtomic(invoiceObj, linkedCollectionEntry, onlineOrder, archivedInvoice) {
             if (!checkConnectionOrAlert()) return Promise.resolve(false);
             if (!initialDataLoaded || !serverDataWasLoaded || !lastServerCoreHash) { alert('তথ্য এখনো নিরাপদভাবে Firebase থেকে লোড হয়নি — ডাটা হারানোর ঝুঁকি এড়াতে ইনভয়েস Save বন্ধ রাখা হয়েছে।'); return Promise.resolve(false); }
             updateDashboardStats();
@@ -3329,46 +3406,65 @@ body.edit-modal-open { overflow: hidden !important; }
             const invoiceRef = db.collection('sales_invoices').doc(invoiceObj.id);
             const collectionRef = linkedCollectionEntry ? db.collection('retailer_collections').doc(linkedCollectionEntry.id) : null;
             // [সংশোধন ৩] এসপিও অর্ডার থেকে ইনভয়েস হলে অর্ডারের "invoiced" চিহ্ন একই transaction-এ
-            const orderRef = onlineOrderId ? db.collection('online_orders').doc(onlineOrderId) : null;
+            const orderRef = onlineOrder ? db.collection('online_orders').doc(onlineOrder.id) : null;
+            const counterRef = orderRef ? db.collection('sales_system').doc('invoiceCounter') : null;
             invoiceObj.saveToken = 'ST_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
             const expectedHash = lastServerCoreHash;
             const payload = { routes, routeCodes, products, stocks, stockLogs, retailers, appSettings, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
             const payloadCoreSnapshot = cloneCoreData(payload);
             return db.runTransaction(async transaction => {
                 const appSnap = await transaction.get(appDataRef);
-                const orderSnap = orderRef ? await transaction.get(orderRef) : null;
+                let savedInvoice = invoiceObj;
+                if (orderRef) {
+                    const order = (await transaction.get(orderRef)).data();
+                    const orderError = getOnlineOrderSaveError(order);
+                    if (orderError) throw new Error(orderError);
+                    if (getOnlineOrderInvoiceDetails(order) !== onlineOrder.details) throw new Error('__ORDER_CHANGED__');
+                }
                 if (!appSnap.exists) throw new Error('__APPDATA_MISSING__');
                 if (getCoreDataHash(appSnap.data()) !== expectedHash) throw new Error('__EXTERNAL_CHANGE__');
-                if (orderSnap && orderSnap.exists && orderSnap.data() && orderSnap.data().status === 'invoiced') throw new Error('__ORDER_ALREADY_INVOICED__');
+                if (archivedInvoice) await checkArchivedInvoiceBeforeSave(transaction, appSnap.data(), archivedInvoice);
                 // [সংশোধন ১] অন্য সব সেভের মতো ইনভয়েস সেভেও যাচাই: Firebase-এ থাকা কোনো
                 // রুট/পণ্য/স্টক/স্টক-লগ/রিটেইলার যেন এই সেভের সাথে বাদ না পড়ে যায়।
                 if (!checkNoCoreDeletion(appSnap.data(), payload)) throw new Error('__DATA_DELETE_BLOCKED__');
-                transaction.set(invoiceRef, invoiceObj);
+                if (counterRef) {
+                    // অর্ডার, নম্বর ও ইনভয়েস একই ট্রানজ্যাকশনে সেভ হয়।
+                    const next = getNextInvoiceNumber(await transaction.get(counterRef));
+                    savedInvoice = { ...invoiceObj, invoiceNo: formatInvoiceNumber(next) };
+                    transaction.set(counterRef, { lastNumber: next }, { merge: true });
+                }
+                transaction.set(invoiceRef, savedInvoice);
                 transaction.set(appDataRef, payload, { merge: true });
                 if (collectionRef) transaction.set(collectionRef, linkedCollectionEntry);
-                if (orderRef && orderSnap && orderSnap.exists) transaction.set(orderRef, { status: 'invoiced', invoiceId: invoiceObj.id, invoiceNo: invoiceObj.invoiceNo }, { merge: true });
-            }).then(() => { lastServerCoreHash = getCoreDataHash(payload); lastServerCoreData = payloadCoreSnapshot; return true;
+                if (orderRef) transaction.update(orderRef, { status: 'invoiced', invoiceId: savedInvoice.id, invoiceNo: savedInvoice.invoiceNo });
+                return savedInvoice.invoiceNo;
             }).catch(async error => {
                 console.error('Atomic invoice safe save error:', error);
-                const knownRejection = error && ['__DATA_DELETE_BLOCKED__', '__EXTERNAL_CHANGE__', '__APPDATA_MISSING__', '__ORDER_ALREADY_INVOICED__'].includes(error.message);
+                const orderMessage = onlineOrderSaveMessages.get(error?.message);
+                if (orderMessage) { alert(orderMessage); return null; }
+                const knownRejection = error && ['__DATA_DELETE_BLOCKED__', '__EXTERNAL_CHANGE__', '__APPDATA_MISSING__'].includes(error.message);
                 if (!knownRejection) {
-                    const state = await verifyInvoiceCommitted(invoiceRef, invoiceObj.saveToken);
+                    const { state, invoiceNo } = await verifyInvoiceCommitted(invoiceRef, invoiceObj.saveToken);
                     if (state === 'yes') {
                         // আসলে সেভ হয়ে গেছে — সফল ধরা হচ্ছে (স্টক/বাকি/অর্ডার চিহ্ন সব একসাথেই সেভ হয়েছে)
-                        lastServerCoreHash = getCoreDataHash(payload); lastServerCoreData = payloadCoreSnapshot;
-                        return true;
+                        return invoiceNo;
                     }
                     if (state === 'unknown') {
                         alert('⚠️ ইন্টারনেট সমস্যার কারণে নিশ্চিত হওয়া যায়নি ইনভয়েসটা সেভ হয়েছে কি না।\n\nআবার সেভ চাপার আগে ইন্টারনেট ঠিক হলে পেজ রিফ্রেশ করে "আজকের ইনভয়েস" তালিকায় দেখে নিন ইনভয়েসটা আছে কি না — থাকলে আর সেভ করবেন না (নইলে একই বিক্রি দুইবার হবে)।');
-                        return false;
+                        return null;
                     }
                 }
-                if (error && error.message === '__ORDER_ALREADY_INVOICED__') { alert('এই অনলাইন অর্ডারটা আগেই ইনভয়েস হয়ে গেছে। তাই আবার ইনভয়েস সেভ করা হয়নি — কিছুই বদলায়নি।'); return false; }
                 if (error && error.message === '__DATA_DELETE_BLOCKED__') blockPermanentDelete('কোনো বিদ্যমান রেকর্ড');
                 else if (error && error.message === '__EXTERNAL_CHANGE__') showExternalChangeProtection();
                 else if (error && error.message === '__APPDATA_MISSING__') alert('⚠️ Firebase-এর appData ডকুমেন্ট পাওয়া যাচ্ছে না। ইনভয়েস Save করা হয়নি।');
                 else alert('ইনভয়েস ও স্টক/বাকির পরিবর্তন একসাথে সংরক্ষণ করা যায়নি।');
-                return false;
+                return null;
+            }).then(invoiceNo => {
+                if (invoiceNo === null) return false;
+                invoiceObj.invoiceNo = invoiceNo;
+                lastServerCoreHash = getCoreDataHash(payload);
+                lastServerCoreData = payloadCoreSnapshot;
+                return true;
             });
         }
 
@@ -3536,7 +3632,7 @@ body.edit-modal-open { overflow: hidden !important; }
         }
         async function publishMohajonView() {
             try {
-                if (!isConnectedToDB) return;
+                if (!isConnectedToDB || isSavingInvoice) return;
                 if (!(initialDataLoaded && invoicesFirstLoadDone && collectionsFirstLoadDone)) return;
                 const today = getLocalISODate();
                 const thisMonth = today.slice(0, 7); // YYYY-MM
@@ -3628,7 +3724,7 @@ body.edit-modal-open { overflow: hidden !important; }
         }
         async function publishSpoView() {
             try {
-                if (!isConnectedToDB) return;
+                if (!isConnectedToDB || isSavingInvoice) return;
                 if (!(initialDataLoaded && invoicesFirstLoadDone && collectionsFirstLoadDone)) return;
                 const today = getLocalISODate();
 
@@ -4344,7 +4440,12 @@ body.edit-modal-open { overflow: hidden !important; }
 
         function openSalesModal(editId = null) {
             if (!checkConnectionOrAlert()) return;
-            currentConvertingOnlineOrderId = null;
+            const invoiceToEdit = editId ? invoices.find(inv => inv.id === editId) : null;
+            if (editId && !invoiceToEdit) { alert('এই ইনভয়েসটি পাওয়া যায়নি।'); return; }
+            const archived = editId ? archivedInvoicesById.get(editId) : null;
+            if (archived && !archived.documentId) { showInvoiceWithoutId(); return; }
+            archivedInvoiceBeingEdited = archived || null;
+            currentConvertingOnlineOrder = null;
             document.getElementById('salesModal').style.display = 'flex';
             const salesBox = document.querySelector('#salesModal .modal-box');
             if (salesBox) salesBox.scrollTop = 0;
@@ -4371,7 +4472,7 @@ body.edit-modal-open { overflow: hidden !important; }
             });
 
             if (editId) {
-                const inv = invoices.find(i => i.id === editId);
+                const inv = invoiceToEdit;
                 if (inv) {
                     document.getElementById('editInvoiceId').value = inv.id;
                     document.getElementById('salesModalTitle').innerText = "ইনভয়েস এডিট করুন";
@@ -4449,12 +4550,7 @@ body.edit-modal-open { overflow: hidden !important; }
                 // নাম্বার রিপিট/ডুপ্লিকেট হয়ে যেত। এখন থেকে বর্তমানে থাকা সব ইনভয়েসের
                 // মধ্যে সর্বোচ্চ নাম্বার বের করে তার +১ ব্যবহার করা হচ্ছে, যাতে ডিলিট করলেও
                 // নাম্বার কখনো পুনরাবৃত্তি না হয়।
-                const maxInvoiceNum = (invoices || []).reduce((max, inv) => {
-                    const n = parseInt(String(inv.invoiceNo || '').replace(/\D/g, ''), 10);
-                    return Number.isFinite(n) && n > max ? n : max;
-                }, 0);
-                let nextNum = maxInvoiceNum + 1;
-                document.getElementById('salesInvoiceNo').value = 'INV-' + String(nextNum).padStart(3, '0');
+                document.getElementById('salesInvoiceNo').value = formatInvoiceNumber(getHighestInvoiceNumber() + 1);
 
                 document.getElementById('salesRetailerSelect').innerHTML = '<option value="">-- প্রথমে রুট সিলেক্ট করুন --</option>';
                 document.getElementById('salesInvoiceType').value = "";
@@ -4714,7 +4810,7 @@ body.edit-modal-open { overflow: hidden !important; }
             if (!alias.size) return { updated: 0 };
             const updates = [];
             invoices.forEach(inv => {
-                if (!inv || !inv.id || !Array.isArray(inv.items)) return;
+                if (!inv || !inv.id || archivedInvoicesById.has(inv.id) || !Array.isArray(inv.items)) return;
                 let changed = false;
                 const items = inv.items.map(it => {
                     if (!it) return it;
@@ -4943,14 +5039,14 @@ body.edit-modal-open { overflow: hidden !important; }
                         <td style="white-space:nowrap;">${(() => { const sp = getStockDisplayParts(item.inventory || 0, products.find(p=>p.name===item.name)); return `${toBanglaNumber(sp.cartons)} কার্টুন / ${toBanglaNumber(sp.pieces)} পিস`; })()}</td>
                         <td style="white-space:nowrap;">${piecePrice} ৳</td>
                         <td style="white-space:nowrap;">${cartonPrice} ৳</td>
-                        <td><input type="text" inputmode="numeric" value="${item.cartonQty || ''}" placeholder="কার্টুন" class="item-nav-input" data-row="${index}" data-col="0" style="width:80px;padding:6px;background:#e3f2fd;border:1px solid #90caf9;border-radius:5px;" onchange="updateItemQty(${index}, 'carton', this.value)" onkeydown="handleItemInputArrowKey(event, this)"></td>
+                        <td><input type="text" inputmode="numeric" value="${escapeHtml(item.cartonQty || '')}" placeholder="কার্টুন" class="item-nav-input" data-row="${index}" data-col="0" style="width:80px;padding:6px;background:#e3f2fd;border:1px solid #90caf9;border-radius:5px;" onchange="updateItemQty(${index}, 'carton', this.value)" onkeydown="handleItemInputArrowKey(event, this)"></td>
                         <td>
-                            <input type="text" inputmode="numeric" value="${item.pieceQty || ''}" placeholder="পিস" class="item-nav-input" data-row="${index}" data-col="1" style="width:75px;padding:6px;background:#fff8e1;border:1px solid #ffcc80;border-radius:5px;" onchange="updateItemQty(${index}, 'piece', this.value)" onkeydown="handleItemInputArrowKey(event, this)">
+                            <input type="text" inputmode="numeric" value="${escapeHtml(item.pieceQty || '')}" placeholder="পিস" class="item-nav-input" data-row="${index}" data-col="1" style="width:75px;padding:6px;background:#fff8e1;border:1px solid #ffcc80;border-radius:5px;" onchange="updateItemQty(${index}, 'piece', this.value)" onkeydown="handleItemInputArrowKey(event, this)">
                         </td>
                         <td>
                             <div style="display:flex; align-items:center; gap:3px;">
                                 <div style="position:relative; display:inline-block;">
-                                    <input type="text" inputmode="decimal" value="${item.discountPercent || ''}" placeholder="০" class="item-nav-input" data-row="${index}" data-col="2" style="width:80px;padding:6px 24px 6px 8px;background:#fce4ec;border:1px solid #f48fb1;border-radius:5px;" onchange="updateItemDiscount(${index}, this.value)" onkeydown="handleItemInputArrowKey(event, this)">
+                                    <input type="text" inputmode="decimal" value="${escapeHtml(item.discountPercent || '')}" placeholder="০" class="item-nav-input" data-row="${index}" data-col="2" style="width:80px;padding:6px 24px 6px 8px;background:#fce4ec;border:1px solid #f48fb1;border-radius:5px;" onchange="updateItemDiscount(${index}, this.value)" onkeydown="handleItemInputArrowKey(event, this)">
                                     <span style="position:absolute; right:6px; top:50%; transform:translateY(-50%); font-size:12px; color:#ad1457; pointer-events:none;">%</span>
                                 </div>
                                 ${index > 0 ? `<input type="checkbox" title="উপরের সারির ছাড়% এখানে বসান" onclick="copyDiscountFromAbove(${index}); this.checked=false;" style="cursor:pointer; width:12px; height:12px;">` : ''}
@@ -5187,7 +5283,16 @@ body.edit-modal-open { overflow: hidden !important; }
             const __tStart = performance.now();   // [সময় মাপা] সেভ শুরু
             let __tBeforeClaim = 0, __tClaim = 0;
             if (!checkConnectionOrAlert()) return;
+            if (!initialDataLoaded || !invoicesFirstLoadDone) { alert('ইনভয়েসের তালিকা সম্পূর্ণ লোড হওয়া পর্যন্ত অপেক্ষা করুন।'); return; }
             const editId = document.getElementById('editInvoiceId').value;
+            const onlineOrderForSave = editId ? null : currentConvertingOnlineOrder;
+            const oldInvoice = editId ? invoices.find(i => i.id === editId) : null;
+            const archivedInvoice = editId ? archivedInvoiceBeingEdited : null;
+            if (editId && (!oldInvoice || Boolean(archivedInvoice) !== archivedInvoicesById.has(editId))) {
+                showExternalChangeProtection();
+                return;
+            }
+            if (archivedInvoice && archivedInvoice.documentId !== editId) { showInvoiceWithoutId(); return; }
             const invoiceType = document.getElementById('salesInvoiceType').value;
             if(invoiceType === "") { alert("দয়া করে ইনভয়েস টাইপ সিলেক্ট করুন।"); return; }
 
@@ -5282,7 +5387,6 @@ body.edit-modal-open { overflow: hidden !important; }
             const selectedRetailerData = pickedRetailerObj;
             if (!selectedRetailerData) { alert("রিটেইলার পাওয়া যায়নি।"); return; }
 
-            const oldInvoice = editId ? invoices.find(i => i.id === editId) : null;
             let existingDueForLimit = parseFloat(selectedRetailerData.currentDue || 0) || 0;
 
             // Edit করলে পুরোনো একই Credit invoice-এর টাকা আগে বাদ দিয়ে limit হিসাব
@@ -5345,7 +5449,7 @@ body.edit-modal-open { overflow: hidden !important; }
             // এই পর্যায়ের পর ইনভয়েস আটকানোর মতো আর কোনো ভ্যালিডেশন নেই --
             // শুধু নেটওয়ার্ক/সার্ভার সমস্যা থাকলে সেটা নিচের saveInvoiceAndSyncAtomic()-এর
             // আগে থেকে থাকা saveToken+verify নিরাপত্তা দিয়েই সামলানো হয়।
-            if (!editId) {
+            if (!editId && !onlineOrderForSave) {
                 __tBeforeClaim = performance.now() - __tStart;
                 const __tClaim0 = performance.now();
                 const claimedNum = await claimNextInvoiceNumber();
@@ -5359,13 +5463,16 @@ body.edit-modal-open { overflow: hidden !important; }
                     alert('ইনভয়েস নম্বর নেওয়া যায়নি (ইন্টারনেট/ডাটাবেজ সংযোগ সমস্যা)। ইনভয়েস সেভ হয়নি, কিছুই বদলায়নি — সংযোগ ঠিক হলে আবার সেভ চাপুন।');
                     return;
                 }
-                invoiceNo = 'INV-' + String(claimedNum).padStart(3, '0');
+                invoiceNo = formatInvoiceNumber(claimedNum);
                 document.getElementById('salesInvoiceNo').value = invoiceNo;
             }
 
+            let invoiceId = editId || ('INV_' + Date.now());
+            if (onlineOrderForSave) invoiceId += '_' + db.collection('sales_invoices').doc().id;
             const invoiceObj = {
-                id: editId ? editId : 'INV_' + Date.now(),
-                invoiceNo,
+                ...(archivedInvoice?.data || {}),
+                id: invoiceId,
+                invoiceNo: onlineOrderForSave ? '' : invoiceNo,
                 route,
                 retailer,
                 // রিটেইলারের স্থায়ী আইডিও সেভ করা হচ্ছে — যদি কখনো একই
@@ -5446,13 +5553,14 @@ body.edit-modal-open { overflow: hidden !important; }
             }
             recalculateRetailerDue(selectedRetailerData);
 
-            const onlineOrderIdForThisSave = (!editId && currentConvertingOnlineOrderId) ? currentConvertingOnlineOrderId : null;
             const __tSave0 = performance.now();
-            const __saveOk = await saveInvoiceAndSyncAtomic(invoiceObj, null, onlineOrderIdForThisSave);
+            const __saveOk = await saveInvoiceAndSyncAtomic(invoiceObj, null, onlineOrderForSave, archivedInvoice);
             const __tSave = performance.now() - __tSave0;
             if (!__saveOk) {
                 stocks = stocksBackupForRollback;
                 invoices = invoicesBackupForRollback;
+                if (archivedInvoice || onlineOrderForSave) rebuildInvoiceList();
+                if (onlineOrderForSave) restoreLocalCoreFromServer();
                 // [সংশোধন ৩] রিটেইলারদের বাকিও আগের (সঠিক) অবস্থায় আবার হিসাব করে
                 // স্ক্রিন হালনাগাদ — পেজ রিফ্রেশ ছাড়াই সব সংখ্যা ঠিক থাকে।
                 try {
@@ -5468,13 +5576,14 @@ body.edit-modal-open { overflow: hidden !important; }
             // এসপিও অ্যাপে সাথে সাথেই "✅ সফল হয়েছে" দেখাবে।
             // অনলাইন অর্ডারের "invoiced" চিহ্ন এখন ইনভয়েস সেভের একই transaction-এ বসে যায়
             // (উপরে saveInvoiceAndSyncAtomic) — আলাদা করে লিখতে হয় না, তাই আধা-সম্পন্ন থাকার সুযোগ নেই।
-            currentConvertingOnlineOrderId = null;
+            currentConvertingOnlineOrder = null;
 
             closeModal('salesModal');
             renderTodayInvoices();
             renderSavedInvoices();
             renderStocks();
             renderCustomerDueReport();
+            updateDashboardStats();
             try { refreshOpenLedgerIfVisible(); } catch (e) { console.error(e); }
             showInvoiceSuccessPopup(invoiceObj, Boolean(oldInvoice));
             // [সময় মাপা] ব্রাউজার কনসোলে (F12) দেখুন — শুধু তথ্য দেখানো, কাজে কোনো প্রভাব নেই
@@ -5508,7 +5617,7 @@ body.edit-modal-open { overflow: hidden !important; }
             }
             document.getElementById('invoiceSuccessTitle').innerText = wasEdited ? 'ইনভয়েস আপডেট হয়েছে' : 'ইনভয়েস সফল হয়েছে';
             document.getElementById('invoiceSuccessDetails').innerHTML =
-                `<div><b>তারিখ:</b> ${inv.date}</div>
+                `<div><b>তারিখ:</b> ${escapeHtml(inv.date)}</div>
                  <div><b>ইনভয়েস নাম্বার:</b> ${escapeHtml(inv.invoiceNo)}</div>
                  <div><b>ইনভয়েস টাইপ:</b> ${inv.invoiceType === 'Cash' ? 'ক্যাশ' : 'ক্রেডিট'}</div>
                  ${totalHtml}`;
@@ -5607,7 +5716,7 @@ body.edit-modal-open { overflow: hidden !important; }
                 const traderDisplay = buyerRet ? displayTraderName(buyerRet.trader) : displayTraderName(inv.retailer);
                 const amount = Math.round(Number(inv.totalAmount || 0) || 0);
                 const avgDiscount = getInvoiceAvgDiscountPercent(inv);
-                todayRowsHtml += `<tr><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(inv.invoiceNo)}</b></td><td style="white-space:normal;word-break:break-word;min-width:80px;">${escapeHtml(inv.route)}</td><td style="white-space:normal;word-break:break-word;min-width:110px;">${escapeHtml(traderDisplay)}</td><td style="white-space:normal;word-break:break-word;min-width:100px;">${escapeHtml(buyerName)}</td><td style="white-space:normal;word-break:break-word;">${escapeHtml(inv.invoiceType)}</td><td style="white-space:nowrap;">${(inv.items||[]).length} টি পণ্য</td><td style="text-align:right;white-space:nowrap;">${amount.toLocaleString('en-US')} ৳</td><td style="text-align:center;white-space:nowrap;">${avgDiscount > 0 ? avgDiscount.toFixed(2) + '%' : '-'}</td><td style="text-align:center;white-space:nowrap;padding:4px 2px;"><button class="btn-action btn-view" style="padding:2px 5px;font-size:10.5px;" onclick="viewCashMemo('${inv.id}')">ভিউ</button><button class="btn-action btn-edit" style="padding:2px 5px;font-size:10.5px;" onclick="openSalesModal('${inv.id}')">এডিট</button><button class="btn-action btn-delete" style="padding:2px 5px;font-size:10.5px;" onclick="deleteInvoice('${inv.id}')">মুছুন</button><button class="btn-action ${isInvoicePrinted(inv.id) ? 'print-done' : 'print-pending'}" id="printBtn_${inv.id}" style="padding:2px 5px;font-size:10.5px;" onclick="printInvoiceDirect('${inv.id}', this)">${isInvoicePrinted(inv.id) ? '🖨️প্রিন্ট হয়েছে' : '🖨️প্রিন্ট'}</button></td></tr>`;
+                todayRowsHtml += `<tr><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b>${escapeHtml(inv.invoiceNo)}</b></td><td style="white-space:normal;word-break:break-word;min-width:80px;">${escapeHtml(inv.route)}</td><td style="white-space:normal;word-break:break-word;min-width:110px;">${escapeHtml(traderDisplay)}</td><td style="white-space:normal;word-break:break-word;min-width:100px;">${escapeHtml(buyerName)}</td><td style="white-space:normal;word-break:break-word;">${escapeHtml(inv.invoiceType)}</td><td style="white-space:nowrap;">${(inv.items||[]).length} টি পণ্য</td><td style="text-align:right;white-space:nowrap;">${amount.toLocaleString('en-US')} ৳</td><td style="text-align:center;white-space:nowrap;">${avgDiscount > 0 ? avgDiscount.toFixed(2) + '%' : '-'}</td><td style="text-align:center;white-space:nowrap;padding:4px 2px;"><button class="btn-action btn-view" style="padding:2px 5px;font-size:10.5px;" onclick="viewCashMemo(${jsArg(inv.id)})">ভিউ</button><button class="btn-action btn-edit" style="padding:2px 5px;font-size:10.5px;" onclick="openSalesModal(${jsArg(inv.id)})">এডিট</button><button class="btn-action btn-delete" style="padding:2px 5px;font-size:10.5px;" onclick="deleteInvoice(${jsArg(inv.id)})">মুছুন</button><button class="btn-action ${isInvoicePrinted(inv.id) ? 'print-done' : 'print-pending'}" id="printBtn_${escapeHtml(inv.id)}" style="padding:2px 5px;font-size:10.5px;" onclick="printInvoiceDirect(${jsArg(inv.id)}, this)">${isInvoicePrinted(inv.id) ? '🖨️প্রিন্ট হয়েছে' : '🖨️প্রিন্ট'}</button></td></tr>`;
             });
             tbody.innerHTML = todayRowsHtml;
         }
@@ -5629,7 +5738,7 @@ body.edit-modal-open { overflow: hidden !important; }
             sorted.forEach(inv => {
                 const buyerRet = resolveRetailerForInvoice(inv);
                 const traderDisplay = buyerRet ? displayTraderName(buyerRet.trader) : displayTraderName(inv.retailer);
-                savedRowsHtml += `<tr><td>${escapeHtml(inv.date) || ''}</td><td><b>${escapeHtml(inv.invoiceNo) || ''}</b></td><td>${escapeHtml(traderDisplay)}</td><td>${inv.invoiceType==='Credit'?'ক্রেডিট':'ক্যাশ'}</td><td>${Number(inv.totalAmount||0).toLocaleString('en-US')} ৳</td><td style="text-align:center;"><button class="btn-action btn-view" onclick="viewCashMemo('${inv.id}')">ভিউ</button><button class="btn-action btn-edit" onclick="openSalesModal('${inv.id}')">এডিট</button></td></tr>`;
+                savedRowsHtml += `<tr><td>${escapeHtml(inv.date) || ''}</td><td><b>${escapeHtml(inv.invoiceNo) || ''}</b></td><td>${escapeHtml(traderDisplay)}</td><td>${inv.invoiceType==='Credit'?'ক্রেডিট':'ক্যাশ'}</td><td>${Number(inv.totalAmount||0).toLocaleString('en-US')} ৳</td><td style="text-align:center;"><button class="btn-action btn-view" onclick="viewCashMemo(${jsArg(inv.id)})">ভিউ</button><button class="btn-action btn-edit" onclick="openSalesModal(${jsArg(inv.id)})">এডিট</button></td></tr>`;
             });
             tbody.innerHTML = savedRowsHtml;
         }
@@ -6013,6 +6122,7 @@ body.edit-modal-open { overflow: hidden !important; }
             if (!inv) return;
             memoPdfInvoiceNo = String(inv.invoiceNo || '');
             memoCurrentInvoiceId = inv.id;
+            document.getElementById('memoEditBtn').disabled = archivedInvoicesById.get(id)?.documentId === '';
             const retObj = resolveRetailerForInvoice(inv);
 
             const buyerCopyHTML = buildMemoCopyHTML(inv, retObj, 'ক্রেতার কপি', false);
@@ -6040,6 +6150,8 @@ body.edit-modal-open { overflow: hidden !important; }
             return !!(inv && inv.printed === true);
         }
         function markInvoicePrinted(id) {
+            const archived = archivedInvoicesById.get(id);
+            if (archived && !archived.documentId) return;
             try {
                 const s = getPrintedInvoiceIds();
                 s.add(id);
@@ -6047,7 +6159,7 @@ body.edit-modal-open { overflow: hidden !important; }
             } catch (e) { /* localStorage না থাকলেও অ্যাপ চলতে থাকবে, শুধু স্থায়ীভাবে মনে থাকবে না */ }
             try {
                 const inv = (invoices || []).find(i => i && i.id === id);
-                if (inv && inv.printed !== true && typeof db !== 'undefined' && db) {
+                if (inv && !archived && inv.printed !== true && typeof db !== 'undefined' && db) {
                     inv.printed = true;
                     db.collection('sales_invoices').doc(id)
                         .update({ printed: true, printedAt: Date.now() })
@@ -6265,7 +6377,8 @@ body.edit-modal-open { overflow: hidden !important; }
                     if (aliasName) {
                         if (normalizeProductKey(aliasName) === normalizeProductKey(name)) { showUniversalEditError('পুরোনো নাম আর বর্তমান নাম একই — পুরোনো নামের ঘরটা ফাঁকা রাখুন।'); return false; }
                         if (isProductNameTaken(aliasName, index)) { showUniversalEditError(`"${aliasName}" নামে এখন অন্য একটি পণ্য আছে (বা অন্য পণ্যের আগের নাম)। তাই এটাকে এই পণ্যের পুরোনো নাম হিসেবে যোগ করা যাবে না।`); return false; }
-                        const invCount = (invoices || []).filter(inv => (inv.items || []).some(it => it && normalizeProductKey(it.name) === normalizeProductKey(aliasName))).length;
+                        const invCount = (invoices || []).filter(inv => !archivedInvoicesById.has(inv.id)
+                            && (inv.items || []).some(it => it && normalizeProductKey(it.name) === normalizeProductKey(aliasName))).length;
                         if (!confirm(`"${aliasName}" নামটা "${name}"-এর পুরোনো নাম হিসেবে যোগ হবে।\n\nএই নামে ${invCount}টি ইনভয়েস পাওয়া গেছে — সেগুলোতে পণ্যের নাম "${name}" হয়ে যাবে (টাকা/পরিমাণ/তারিখ বদলাবে না, আগের নামটাও রেখে দেওয়া হবে)।\n\nনিশ্চিত?`)) return false;
                     }
                     const oldName = product.name;
@@ -6580,11 +6693,13 @@ body.edit-modal-open { overflow: hidden !important; }
         // রুট/রিটেইলার/পণ্য সব আগে থেকেই ভরে দেওয়া হয়, শুধু যাচাই করে
         // সেভ করলেই যথেষ্ট।
         function convertOnlineOrderToInvoice(orderId) {
+            if (!checkConnectionOrAlert()) return;
             const order = onlineOrders.find(o => o.id === orderId);
-            if (!order) return;
+            const orderError = getOnlineOrderSaveError(order);
+            if (orderError) { alert(onlineOrderSaveMessages.get(orderError)); return; }
             closeModal('onlineOrdersModal');
             openSalesModal();
-            currentConvertingOnlineOrderId = orderId;
+            currentConvertingOnlineOrder = { id: orderId, details: getOnlineOrderInvoiceDetails(order) };
             document.getElementById('salesRouteSelect').value = order.route || '';
             loadRetailersByRoute();
             let matchedIndex = -1;
@@ -6672,6 +6787,8 @@ body.edit-modal-open { overflow: hidden !important; }
                 .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
             const resolved = (onlineCollections || []).filter(o => o.status === 'approved' || o.status === 'rejected')
                 .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            const linkedLedger = resolved.some(req => req.status === 'approved' && !hasSavedApprovedAmount(req))
+                ? indexOnlineCollectionLedger() : null;
 
             let html = '';
             if (pending.length === 0) {
@@ -6684,7 +6801,7 @@ body.edit-modal-open { overflow: hidden !important; }
                                 <b>${escapeHtml(req.route || '')} — ${escapeHtml(displayTraderName(req.retailerTrader || ''))}</b>
                                 ${req.retailerName ? ` (${escapeHtml(req.retailerName)})` : ''}
                                 <div style="font-size:12px; color:#777;">তারিখ: ${escapeHtml(req.date || '')} | পাঠিয়েছেন: ${escapeHtml(req.srName || 'এসপিও')}</div>
-                                <div style="font-size:15px; font-weight:bold; color:#1f6a3a; margin-top:4px;">কালেকশন: ${Number(req.amount || 0).toLocaleString('en-US')} ৳</div>
+                                <div style="font-size:15px; font-weight:bold; color:#1f6a3a; margin-top:4px;">অনুরোধের অঙ্ক ${Number(req.amount || 0).toLocaleString('en-US')} ৳</div>
                                 ${req.note ? `<div style="font-size:12px; color:#555;">নোট: ${escapeHtml(req.note)}</div>` : ''}
                             </div>
                             <div>
@@ -6701,12 +6818,15 @@ body.edit-modal-open { overflow: hidden !important; }
                     <div style="margin-top:10px;">
                     ${resolved.map(req => {
                         const statusLabel = req.status === 'approved' ? '✅ অ্যাপ্রুভ হয়েছে' : '❌ বাতিল হয়েছে';
+                        const approved = req.status === 'approved' ? describeApprovedCollectionAmount(req, linkedLedger) : '';
                         return `
                         <div style="border:1px solid #eee; border-radius:8px; padding:10px 12px; margin-bottom:8px; background:#f7f7f7; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                             <div>
                                 <b>${escapeHtml(req.route || '')} — ${escapeHtml(displayTraderName(req.retailerTrader || ''))}</b>
                                 ${req.retailerName ? ` (${escapeHtml(req.retailerName)})` : ''}
-                                <div style="font-size:12px; color:#777;">তারিখ: ${escapeHtml(req.date || '')} | পাঠিয়েছেন: ${escapeHtml(req.srName || 'এসপিও')} | ৳${Number(req.amount||0).toLocaleString('en-US')} | ${statusLabel}</div>
+                                <div style="font-size:12px; color:#777;">তারিখ: ${escapeHtml(req.date || '')} | পাঠিয়েছেন: ${escapeHtml(req.srName || 'এসপিও')} | ${statusLabel}</div>
+                                <div style="font-size:13px;margin-top:4px;">অনুরোধের অঙ্ক ${Number(req.amount || 0).toLocaleString('en-US')} ৳</div>
+                                ${approved ? `<div style="font-size:13px;">${escapeHtml(approved)}</div>` : ''}
                             </div>
                             <button class="btn-action btn-delete" onclick="deleteOnlineCollectionEntry(${jsArg(req.id)})">🗑️ মুছে ফেলুন</button>
                         </div>`;
@@ -6716,6 +6836,39 @@ body.edit-modal-open { overflow: hidden !important; }
             }
 
             container.innerHTML = html;
+        }
+
+        function hasSavedApprovedAmount(req) {
+            return Number.isFinite(req.approvedAmount) && req.approvedAmount > 0;
+        }
+
+        function indexOnlineCollectionLedger() {
+            const byRequest = new Map(), byUnlinkedId = new Map();
+            for (const entry of retailerCollectionsLive || []) {
+                if (!entry?.id) continue;
+                const index = entry.onlineRequestId ? byRequest : byUnlinkedId;
+                const key = entry.onlineRequestId || entry.id;
+                if (!index.has(key)) index.set(key, []);
+                index.get(key).push(entry);
+            }
+            return { byRequest, byUnlinkedId };
+        }
+
+        function describeApprovedCollectionAmount(req, linkedLedger) {
+            if (hasSavedApprovedAmount(req)) {
+                return 'অনুমোদনের অঙ্ক ' + req.approvedAmount.toLocaleString('en-US') + ' ৳';
+            }
+            // পুরোনো রেকর্ডে অনুমোদনের অঙ্ক থাকে না। শুধু নিশ্চিতভাবে লিঙ্ক করা লেজারের অঙ্ক দেখাই।
+            if (!req.id) return 'অনুমোদনের অঙ্ক রেকর্ডে নেই';
+            const knownId = req.approvedCollectionId || ('RCOL_REQ_' + req.id);
+            const linked = [
+                ...(linkedLedger.byRequest.get(req.id) || []),
+                ...(linkedLedger.byUnlinkedId.get(knownId) || [])
+            ];
+            const posted = linked.length === 1 ? Number(linked[0].amount) : NaN;
+            return Number.isFinite(posted) && posted > 0
+                ? 'লেজারের অঙ্ক ' + posted.toLocaleString('en-US') + ' ৳'
+                : 'অনুমোদনের অঙ্ক রেকর্ডে নেই';
         }
 
         // পুরোনো/টেস্ট কালেকশন-রিকোয়েস্ট এন্ট্রি মুছে ফেলা (এটা শুধু এই
@@ -6857,7 +7010,7 @@ body.edit-modal-open { overflow: hidden !important; }
                     <td style="text-align:right; white-space:nowrap;">${Math.round(mrp).toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;">${Math.round(afterDiscount).toLocaleString('en-US')} ৳</td>
                     <td style="white-space:nowrap;">${escapeHtml(log.invoiceRef || '-')}</td>
-                    <td style="text-align:center; white-space:nowrap;"><button class="btn-action btn-delete" onclick="deleteStockLogEntry('${log.id}')">মুছুন</button></td>
+                    <td style="text-align:center; white-space:nowrap;"><button class="btn-action btn-delete" onclick="deleteStockLogEntry(${jsArg(log.id)})">মুছুন</button></td>
                 </tr>`;
             }).join('');
             container.innerHTML = `
@@ -7348,7 +7501,7 @@ function renderStockMultiProductList() {
 
             routes.forEach(r => {
                 routeSelect.innerHTML += `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`;
-                filterRouteSelect.innerHTML += `<option value="${r}">${r}</option>`;
+                filterRouteSelect.innerHTML += `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`;
             });
         }
 
@@ -8237,6 +8390,11 @@ function renderStockMultiProductList() {
 
             const collectionUpdates = (retailerCollectionsLive || []).filter(c => c.retailerId && removeIds.has(c.retailerId))
                 .map(c => ({ ...c, retailerId: keep.id, retailerTrader: keep.trader, route: keep.route, retailerName: keep.name || '' }));
+            const archivedUpdates = invoiceUpdates.map(inv => archivedInvoicesById.get(inv.id)).filter(Boolean);
+            if (archivedUpdates.some(inv => !inv.documentId)) {
+                alert('এই রিটেইলারের একটি পুরোনো ইনভয়েসে ব্যবহারযোগ্য আইডি নেই। ইনভয়েসটির হিসাব মিলিয়ে তারপর রিটেইলার মার্জ করুন।');
+                return;
+            }
 
             // Firestore batch has a hard operation limit. Refuse the merge rather than risk partial writes.
             const operationCount = 1 + invoiceUpdates.length + collectionUpdates.length;
@@ -8264,15 +8422,21 @@ function renderStockMultiProductList() {
             recalculateRetailerDue(nextKeep);
 
             const appDataRef = db.collection('sales_system').doc('appData');
+            const expectedHash = lastServerCoreHash;
             try {
-                const serverSnap = await appDataRef.get();
-                if (!serverSnap.exists) throw new Error('__APPDATA_MISSING__');
-                if (getCoreDataHash(serverSnap.data()) !== lastServerCoreHash) throw new Error('__EXTERNAL_CHANGE__');
-                const batch = db.batch();
-                invoiceUpdates.forEach(inv => batch.set(db.collection('sales_invoices').doc(inv.id), inv));
-                collectionUpdates.forEach(c => batch.set(db.collection('retailer_collections').doc(c.id), c, { merge: true }));
-                batch.set(appDataRef, { routes, routeCodes, products, stocks, stockLogs, retailers: filteredRetailers, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
-                await batch.commit();
+                const payload = { routes, routeCodes, products, stocks, stockLogs, retailers: filteredRetailers, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+                await db.runTransaction(async transaction => {
+                    const serverSnap = await transaction.get(appDataRef);
+                    if (!serverSnap.exists) throw new Error('__APPDATA_MISSING__');
+                    const serverData = serverSnap.data();
+                    if (getCoreDataHash(serverData) !== expectedHash) throw new Error('__EXTERNAL_CHANGE__');
+                    for (const archived of archivedUpdates) {
+                        await checkArchivedInvoiceBeforeSave(transaction, serverData, archived);
+                    }
+                    invoiceUpdates.forEach(inv => transaction.set(db.collection('sales_invoices').doc(inv.id), inv));
+                    collectionUpdates.forEach(c => transaction.set(db.collection('retailer_collections').doc(c.id), c, { merge: true }));
+                    transaction.set(appDataRef, payload, { merge: true });
+                });
 
                 invoices = (invoices || []).map(inv => invoiceUpdates.find(u => u.id === inv.id) || inv);
                 retailerCollectionsLive = (retailerCollectionsLive || []).map(c => collectionUpdates.find(u => u.id === c.id) || c);
@@ -8470,8 +8634,8 @@ function renderStockMultiProductList() {
                         <select id="relinkSelect_${escapeHtml(inv.id)}" style="width:100%; max-width:260px;">${buildOrphanRelinkOptionsHtml(inv)}</select>
                     </td>
                     <td style="text-align:center; white-space:nowrap;">
-                        <button class="btn-action" style="background:#1f6a3a; color:#fff;" onclick="relinkOrphanInvoice('${inv.id}', document.getElementById('relinkSelect_${inv.id}').value)">যুক্ত করুন</button>
-                        <button class="btn-action btn-delete" onclick="deleteOrphanInvoice('${inv.id}')">মুছুন</button>
+                        <button class="btn-action" style="background:#1f6a3a; color:#fff;" onclick="relinkOrphanInvoice(${jsArg(inv.id)}, document.getElementById(${jsArg('relinkSelect_' + inv.id)}).value)">যুক্ত করুন</button>
+                        <button class="btn-action btn-delete" onclick="deleteOrphanInvoice(${jsArg(inv.id)})">মুছুন</button>
                     </td>
                 </tr>`).join('');
             container.innerHTML = `
@@ -8498,6 +8662,8 @@ function renderStockMultiProductList() {
             if (!initialDataLoaded || !serverDataWasLoaded || !lastServerCoreHash) { alert('Firebase-এর সর্বশেষ মূল ডাটা নিরাপদভাবে লোড হয়নি।'); return; }
             const inv = (invoices || []).find(i => i.id === invoiceId);
             if (!inv) return;
+            const archived = archivedInvoicesById.get(invoiceId);
+            if (archived && !archived.documentId) { showInvoiceWithoutId(); return; }
             const ret = retailers.find(r => r.id === newRetailerId);
             if (!ret) return;
             if (!confirm(`ইনভয়েস "${inv.invoiceNo || ''}" (${Number(inv.totalAmount || 0).toLocaleString('en-US')} ৳) কে "${displayTraderName(ret.trader)}" রিটেইলারের সাথে যুক্ত করতে চান?\n\nএতে এই ইনভয়েসের টাকাটা ওই রিটেইলারের বাকির হিসাবেও যোগ হয়ে যাবে। কোনো রেকর্ড মুছে যাবে না।`)) return;
@@ -8510,14 +8676,18 @@ function renderStockMultiProductList() {
             recalculateRetailerDue(ret);
 
             const appDataRef = db.collection('sales_system').doc('appData');
+            const expectedHash = lastServerCoreHash;
             try {
-                const serverSnap = await appDataRef.get();
-                if (!serverSnap.exists) throw new Error('__APPDATA_MISSING__');
-                if (getCoreDataHash(serverSnap.data()) !== lastServerCoreHash) throw new Error('__EXTERNAL_CHANGE__');
-                const batch = db.batch();
-                batch.set(db.collection('sales_invoices').doc(inv.id), inv);
-                batch.set(appDataRef, { routes, routeCodes, products, stocks, stockLogs, retailers, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
-                await batch.commit();
+                const payload = { routes, routeCodes, products, stocks, stockLogs, retailers, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+                await db.runTransaction(async transaction => {
+                    const serverSnap = await transaction.get(appDataRef);
+                    if (!serverSnap.exists) throw new Error('__APPDATA_MISSING__');
+                    const serverData = serverSnap.data();
+                    if (getCoreDataHash(serverData) !== expectedHash) throw new Error('__EXTERNAL_CHANGE__');
+                    if (archived) await checkArchivedInvoiceBeforeSave(transaction, serverData, archived);
+                    transaction.set(db.collection('sales_invoices').doc(inv.id), inv);
+                    transaction.set(appDataRef, payload, { merge: true });
+                });
 
                 lastServerCoreHash = getCoreDataHash({ routes, routeCodes, products, stocks, stockLogs, retailers });
                 lastServerCoreData = cloneCoreData({ routes, routeCodes, products, stocks, stockLogs, retailers });
@@ -8569,7 +8739,7 @@ function renderStockMultiProductList() {
             document.getElementById('openingDueDate').value = getLocalISODate();
             const rs = document.getElementById('openingDueRouteSelect');
             rs.innerHTML = '<option value="">-- রুট নির্বাচন করুন --</option>';
-            routes.forEach(r => rs.innerHTML += `<option value="${r}">${r}</option>`);
+            routes.forEach(r => rs.add(new Option(r, r)));
             document.getElementById('openingDueRetailerSelect').innerHTML = '<option value="">-- প্রথমে রুট নির্বাচন করুন --</option>';
             document.getElementById('openingDueAmount').value = '';
             document.getElementById('openingDueInfo').innerText = 'বর্তমান সেট করা আগের বাকি: 0 ৳';
@@ -8578,10 +8748,7 @@ function renderStockMultiProductList() {
                 const ret = retailers[editIndex];
                 rs.value = ret.route || '';
                 loadOpeningDueRetailers();
-                document.getElementById('openingDueRetailerSelect').value = String(editIndex);
-                const od = ret.openingDue || {};
-                document.getElementById('openingDueDate').value = /^\d{4}-\d{2}-\d{2}$/.test(od.date || '') ? od.date : (toLocalISODate(parseBanglaOrISODate(od.date)) || getLocalISODate());
-                document.getElementById('openingDueAmount').value = Number(od.amount || 0);
+                document.getElementById('openingDueRetailerSelect').value = String(ret.id ?? '');
                 showOpeningDueValue();
                 markEditModal('openingDueModal', 'আগের বাকি টাকার তারিখ ও পরিমাণ পরিবর্তন করুন।');
             } else {
@@ -8593,38 +8760,45 @@ function renderStockMultiProductList() {
             const route = document.getElementById('openingDueRouteSelect').value;
             const rs = document.getElementById('openingDueRetailerSelect');
             rs.innerHTML = '<option value="">-- রিটেইলার নির্বাচন করুন --</option>';
-            retailers.filter(r => r.route === route).forEach(r => {
-                const idx = retailers.indexOf(r);
-                rs.innerHTML += `<option value="${idx}">${escapeHtml(displayTraderName(r.trader))}</option>`;
+            retailers.filter(r => r.route === route && String(r.id ?? '').trim()).forEach(r => {
+                rs.add(new Option(displayTraderName(r.trader), String(r.id)));
             });
             showOpeningDueValue();
+        }
+
+        function getOpeningDueRetailer() {
+            const route = document.getElementById('openingDueRouteSelect').value;
+            const id = document.getElementById('openingDueRetailerSelect').value;
+            if (!route || !id) return null;
+            const matches = retailers.filter(r => r.route === route && String(r.id ?? '') === id);
+            return matches.length === 1 ? matches[0] : null;
         }
 
         // রিটেইলার বেছে নেওয়ার সাথে সাথে সেই রিটেইলারের আসল আগের বাকি
         // (তারিখ ও টাকা দুটোই) ফর্মে বসিয়ে দেয় — আগে শুধু টাকার তথ্য
         // দেখাতো, তারিখ আজকের তারিখই থেকে যেত (ভুল হয়ে যেত)।
         function showOpeningDueValue() {
-            const idx = document.getElementById('openingDueRetailerSelect').value;
-            const ret = idx === '' ? null : retailers[Number(idx)];
+            const ret = getOpeningDueRetailer();
             const amount = getExplicitOpeningDue(ret);
             document.getElementById('openingDueInfo').innerText = `বর্তমান সেট করা আগের বাকি: ${amount.toLocaleString('en-US')} ৳`;
+            document.getElementById('openingDueAmount').value = ret?.openingDue?.amount ?? '';
             if (ret) {
                 const od = ret.openingDue || {};
                 document.getElementById('openingDueDate').value = /^\d{4}-\d{2}-\d{2}$/.test(od.date || '') ? od.date : (toLocalISODate(parseBanglaOrISODate(od.date)) || getLocalISODate());
-                document.getElementById('openingDueAmount').value = amount || '';
             }
         }
 
         async function saveOpeningDue() {
             if (!checkConnectionOrAlert()) return;
             const isEditing = Number(document.getElementById('openingDueModal').dataset.editIndex || -1) >= 0;
-            const idx = Number(document.getElementById('openingDueRetailerSelect').value);
+            const ret = getOpeningDueRetailer();
             const date = document.getElementById('openingDueDate').value;
-            const amount = Math.round(Number(document.getElementById('openingDueAmount').value || 0));
-            if (!Number.isInteger(idx) || !retailers[idx]) { alert('রিটেইলার নির্বাচন করুন।'); return; }
+            const input = document.getElementById('openingDueAmount');
+            const enteredAmount = input.valueAsNumber;
+            if (!ret) { alert('রুট থেকে সঠিক রিটেইলার নির্বাচন করুন।'); return; }
             if (!date) { alert('তারিখ নির্বাচন করুন।'); return; }
-            if (!Number.isFinite(amount) || amount < 0) { alert('সঠিক আগের বাকি লিখুন।'); return; }
-            const ret = retailers[idx];
+            if (!Number.isFinite(enteredAmount) || enteredAmount < 0) { alert('আগের বাকি লিখুন। বাকি শূন্য হলে 0 লিখুন।'); return; }
+            const amount = Math.round(enteredAmount);
             const old = ret.openingDue || null;
             if (old && (Number(old.amount || 0) !== amount || String(old.date || '') !== isoToSystemDate(date))) {
                 const hist = Array.isArray(ret.openingDueHistory) ? ret.openingDueHistory.slice() : [];
@@ -9164,146 +9338,312 @@ function renderStockMultiProductList() {
             alert(`CSV থেকে ${added}টি রুট যোগ হয়েছে। ${skipped}টি সারি বাদ দেওয়া হয়েছে (খালি, হেডার, বা আগে থেকেই আছে)।`);
         }
 
-        // CSV থেকে একসাথে অনেক রিটেইলারের আগের বাকি সেট করা —
-        // কলাম: রুট, ট্রেডার্সের নাম, তারিখ (YYYY-MM-DD), আগের বাকির পরিমাণ
-        // বিভিন্ন ফরম্যাটে আসা তারিখ (Excel-এ CSV খুলে সেভ করলে ফরম্যাট বদলে
-        // যেতে পারে, যেমন 2026-09-01 থেকে 9/1/2026 হয়ে যাওয়া) ঠিকভাবে বুঝে
-        // YYYY-MM-DD-এ রূপান্তর করে। বুঝতে না পারলে null ফেরত দেয়।
-        function parseFlexibleDateToISO(str) {
-            const s = String(str || '').trim();
-            if (!s) return null;
-            // ইতিমধ্যে ISO ফরম্যাটে থাকলে (YYYY-MM-DD)
-            let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-            if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
-            // DD/MM/YYYY বা DD-MM-YYYY (দিন আগে, বাংলাদেশে সাধারণ)
-            m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-            if (m) {
-                let day = parseInt(m[1]), month = parseInt(m[2]);
-                if (day > 12 && month <= 12) { /* নিশ্চিতভাবে DD/MM */ }
-                else if (month > 12 && day <= 12) { const t = day; day = month; month = t; } // আসলে MM/DD ছিল
-                if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
-                    return `${m[3]}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
-                }
+        function normalizeRetailerCsvDigits(value) {
+            return String(value ?? '').trim().replace(/[০-৯]/g, digit => String('০১২৩৪৫৬৭৮৯'.indexOf(digit)));
+        }
+
+        function checkedCsvDate(year, month, day) {
+            const iso = String(year).padStart(4, '0') + '-' + String(month).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+            return toLocalISODate(new Date(iso + 'T00:00:00')) === iso ? iso : null;
+        }
+
+        function parseFlexibleDateToISO(value) {
+            const text = normalizeRetailerCsvDigits(value);
+            const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+            if (iso) return checkedCsvDate(iso[1], iso[2], iso[3]);
+
+            const parts = text.match(/^(\d{1,2})([/\-])(\d{1,2})\2(\d{4})$/);
+            if (parts) {
+                const first = Number(parts[1]);
+                const second = Number(parts[3]);
+                // দুটো সংখ্যাই মাস হতে পারলে ভিন্ন তারিখ অনুমান করা যাবে না।
+                if (first <= 12 && second <= 12 && first !== second) return null;
+                return first > 12
+                    ? checkedCsvDate(parts[4], second, first)
+                    : checkedCsvDate(parts[4], first, second);
             }
-            // Excel serial date নাম্বার (যেমন 46000-এর মতো একটা সংখ্যা)
-            if (/^\d{4,6}$/.test(s)) {
-                const serial = parseInt(s, 10);
+
+            if (/^\d{5}$/.test(text)) {
+                const serial = Number(text);
                 if (serial > 20000 && serial < 90000) {
-                    const d = new Date(Date.UTC(1899, 11, 30) + serial * 86400000);
-                    return toLocalISODate(d);
+                    return new Date(Date.UTC(1899, 11, 30) + serial * 86400000).toISOString().slice(0, 10);
                 }
             }
             return null;
         }
 
-        // CSV কলাম (নতুন ফরম্যাট): আইডি, রুট, ট্রেডার্সের নাম, তারিখ,
-        // আগের বাকির পরিমাণ, ব্যক্তির নাম। আইডি মিললে সেটা দিয়েই নির্ভুলভাবে
-        // সঠিক রিটেইলার খুঁজে বের করা হয় — নাম/বানান যাই হোক না কেন। আইডি
-        // ফাঁকা থাকলে (পুরোনো ফরম্যাটের ফাইল হলে) রুট+ট্রেডার্স দিয়ে মেলানো হয়।
-        async function importOpeningDueFromCSV(file) {
-            if (!file) return;
-            if (!checkConnectionOrAlert()) return;
-            const text = await file.text();
-            let rows = parseSimpleCSV(text);
-            if (rows.length && !routes.includes((rows[0][1] || '').trim())) rows = rows.slice(1);
-
-            // [সংশোধন ১০] আগে কোনো প্রশ্ন ছাড়াই সাথে সাথে সব আগের বাকি বদলে যেত।
-            // এখন প্রথমে শুধু হিসাব করে কী কী বদলাবে তার সারাংশ দেখানো হয়; আপনি
-            // নিশ্চিত করলে তবেই বসানো হয়। যেসব রিটেইলারের আগের বাকি বদলাচ্ছে,
-            // তাদের পুরোনো মানটা openingDueHistory-তে জমা থাকে (মোছে না)।
-            let updated = 0, skipped = 0;
-            const skippedRows = [];
-            const planned = [];
-            const plannedRetailers = new Set();
-            rows.forEach((row, i) => {
-                const id = (row[0] || '').trim();
-                const route = (row[1] || '').trim();
-                const trader = (row[2] || '').trim();
-                const dateStr = (row[3] || '').trim();
-                const amount = Math.round(parseFloat(row[4]));
-                const ret = (id && retailers.find(r => r.id === id)) ||
-                    retailers.find(r => r.route === route && r.trader.trim().toUpperCase() === trader.toUpperCase());
-                if (!ret || !Number.isFinite(amount) || amount < 0 || plannedRetailers.has(ret)) {
-                    skipped++; skippedRows.push(i + 1);
-                    return;
-                }
-                const isoDate = parseFlexibleDateToISO(dateStr) || getLocalISODate();
-                const newDate = isoToSystemDate(isoDate);
-                const old = ret.openingDue || null;
-                const oldAmount = old ? (Number(old.amount || 0) || 0) : null;
-                if (old && oldAmount === amount && old.date === newDate) return; // কোনো পরিবর্তন নেই
-                plannedRetailers.add(ret);
-                planned.push({ ret, i, amount, newDate, old, oldAmount });
-            });
-
-            if (!planned.length) {
-                document.getElementById('openingDueCsvInput').value = '';
-                alert(`CSV-তে বদলানোর মতো কিছু পাওয়া যায়নি।${skipped > 0 ? ` ${skipped}টি সারি বাদ (রিটেইলার/টাকা ঠিক নেই বা একই রিটেইলার একাধিকবার) — সারি নং: ${skippedRows.join(', ')}` : ''}`);
-                return;
+        function getSavedOpeningDueISO(value) {
+            const text = normalizeRetailerCsvDigits(value);
+            // সিস্টেম আগের বাকি দিন-মাস-বছর ক্রমে সংরক্ষণ করে।
+            const saved = text.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+            if (saved) return checkedCsvDate(saved[3], saved[2], saved[1]);
+            const named = text.match(/^(\d{1,2})-([^\d-]+)-(\d{4})$/);
+            if (named) {
+                const date = parseBanglaOrISODate(text);
+                if (date && date.getDate() === Number(named[1])) return toLocalISODate(date);
+                return null;
             }
-            const changedExisting = planned.filter(pl => pl.old);
-            const newOnes = planned.length - changedExisting.length;
-            const previewLines = changedExisting.slice(0, 15).map(pl =>
-                `• ${displayTraderName(pl.ret.trader)}: ${pl.oldAmount.toLocaleString('en-US')} → ${pl.amount.toLocaleString('en-US')} ৳`);
-            const previewMsg = `আগের বাকির CSV — নিশ্চিত করুন:\n\n` +
-                `নতুন করে আগের বাকি বসবে: ${newOnes} জনের\n` +
-                `আগের বাকি বদলাবে: ${changedExisting.length} জনের\n` +
-                (previewLines.length ? `\n${previewLines.join('\n')}${changedExisting.length > 15 ? `\n... আরও ${changedExisting.length - 15} জন` : ''}\n` : '') +
-                (skipped > 0 ? `\nবাদ যাবে ${skipped}টি সারি (সারি নং: ${skippedRows.join(', ')})\n` : '') +
-                `\n(পুরোনো মানগুলো মুছবে না, ইতিহাস হিসেবে রাখা থাকবে)\n\nচালিয়ে যেতে চান?`;
-            if (!confirm(previewMsg)) {
-                document.getElementById('openingDueCsvInput').value = '';
-                return;
-            }
-            const todayText = getSystemDateString();
-            planned.forEach(({ ret, i, amount, newDate, old }) => {
-                if (old) {
-                    const hist = Array.isArray(ret.openingDueHistory) ? ret.openingDueHistory.slice() : [];
-                    hist.push({ ...old, replacedOn: todayText, replacedBy: 'CSV' });
-                    ret.openingDueHistory = hist;
-                }
-                ret.openingDue = { id: (old && old.id) || ('OPEN_' + Date.now() + '_' + i), date: newDate, amount };
-                recalculateRetailerDue(ret);
-                updated++;
-            });
-
-            if (updated > 0) { if (!(await syncToFirebase())) return; }
-            renderCustomerDueReport();
-            updateDashboardStats();
-            document.getElementById('openingDueCsvInput').value = '';
-            alert(`CSV থেকে ${updated}টি রিটেইলারের আগের বাকি সেট হয়েছে।${skipped > 0 ? ` ${skipped}টি সারি বাদ দেওয়া হয়েছে (রিটেইলার/তারিখ/টাকা ঠিক নেই) — সারি নং: ${skippedRows.join(', ')}` : ''}`);
+            return parseFlexibleDateToISO(text);
         }
 
-        // CSV থেকে একসাথে অনেক রিটেইলারের ক্রেডিট লিমিট সেট করা —
-        // কলাম: আইডি, রুট, ট্রেডার্সের নাম, ক্রেডিট লিমিট (টাকা), ব্যক্তির নাম
-        async function importCreditLimitFromCSV(file) {
-            if (!file) return;
-            if (!checkConnectionOrAlert()) return;
-            const text = await file.text();
-            let rows = parseSimpleCSV(text);
-            if (rows.length && !routes.includes((rows[0][1] || '').trim())) rows = rows.slice(1);
+        function parseRetailerCsvAmount(value) {
+            const text = normalizeRetailerCsvDigits(value);
+            const grouped = /^\+?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d+)?$/;
+            const digits = grouped.test(text) ? text.replace(/,/g, '') : text;
+            if (!/^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(digits)) return null;
+            const number = Number(digits);
+            return Number.isFinite(number) && number >= 0 && number <= Number.MAX_SAFE_INTEGER ? number : null;
+        }
 
-            let updated = 0, skipped = 0;
-            const skippedRows = [];
-            rows.forEach((row, i) => {
-                const id = (row[0] || '').trim();
-                const route = (row[1] || '').trim();
-                const trader = (row[2] || '').trim();
-                const limit = parseFloat(row[3]);
-                const ret = (id && retailers.find(r => r.id === id)) ||
-                    retailers.find(r => r.route === route && r.trader.trim().toUpperCase() === trader.toUpperCase());
-                if (!ret || !Number.isFinite(limit) || limit < 0) {
-                    skipped++; skippedRows.push(i + 1);
+        // CSV-তে উদ্ধৃত কমা ও লাইনব্রেক থাকে। রিপোর্টে ফাইলের আসল লাইন নম্বর রাখি।
+        function parseRetailerCsvRows(text) {
+            const input = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+            const rows = [];
+            let line = 1, start = 1, cells = [], value = '';
+            let quoted = false, closedQuote = false, malformed = false;
+            for (let i = 0; i <= input.length; i++) {
+                const ch = i === input.length ? '\n' : input[i];
+                if (quoted) {
+                    if (ch === '"' && input[i + 1] === '"') {
+                        value += '"';
+                        i++;
+                    } else if (ch === '"') {
+                        quoted = false;
+                        closedQuote = true;
+                    } else {
+                        value += ch;
+                        if (ch === '\n') line++;
+                    }
+                } else if (ch === ',' || ch === '\n') {
+                    cells.push(value.trim());
+                    value = '';
+                    closedQuote = false;
+                    if (ch === '\n') {
+                        if (malformed || cells.some(Boolean)) rows.push({ line: start, cells, malformed });
+                        start = ++line;
+                        cells = [];
+                        malformed = false;
+                    }
+                } else if (closedQuote) {
+                    if (!/\s/.test(ch)) malformed = true;
+                } else if (ch === '"') {
+                    if (value.trim()) malformed = true;
+                    else { value = ''; quoted = true; }
+                } else {
+                    value += ch;
+                }
+            }
+            if (quoted) rows.push({ line: start, cells, malformed: true });
+            return rows;
+        }
+
+        function getRetailerCsvHeader(rows, opening) {
+            const first = rows[0];
+            if (!first || first.malformed) return { skip: 0, hasId: true };
+            const cells = first.cells.map(cell => cell.toLowerCase());
+            const hasId = /^(?:আইডি(?: \(মুছবেন না\))?|(?:retailer[_ -]?)?id)$/.test(cells[0]);
+            const offset = hasId ? 1 : 0;
+            const route = /^(?:রুট|route)$/.test(cells[offset]);
+            const trader = /^(?:ট্রেডার্সের নাম|ট্রেডার্স|trader(?:[_ ]name)?|retailer(?:[_ ]name)?)$/.test(cells[offset + 1]);
+            const field = opening
+                ? /^(?:তারিখ|date|opening[_ ]due[_ ]date)$/.test(cells[offset + 2])
+                : /^(?:ক্রেডিট লিমিট(?: \(টাকা\))?|credit[_ ]?limit|limit|amount)$/.test(cells[offset + 2]);
+            return route && trader && field ? { skip: 1, hasId } : { skip: 0, hasId: true };
+        }
+
+        function retailerCsvNameKey(route, trader) {
+            return JSON.stringify([String(route ?? '').trim(), String(trader ?? '').trim().toUpperCase()]);
+        }
+
+        function indexRetailersForCsv(list) {
+            const byId = new Map(), byName = new Map();
+            const add = (map, key, retailer) => {
+                if (!map.has(key)) map.set(key, []);
+                map.get(key).push(retailer);
+            };
+            for (const retailer of list) {
+                if (!retailer) continue;
+                const id = String(retailer.id ?? '').trim();
+                if (id) add(byId, id, retailer);
+                if (retailer.route && retailer.trader) add(byName, retailerCsvNameKey(retailer.route, retailer.trader), retailer);
+            }
+            return { byId, byName };
+        }
+
+        function matchRetailerForCsv(index, [id, route, trader]) {
+            const named = route && trader ? index.byName.get(retailerCsvNameKey(route, trader)) || [] : [];
+            if (id) {
+                const matching = index.byId.get(id) || [];
+                if (matching.length === 0) return { problem: 'রিটেইলারের আইডি পাওয়া যায়নি।' };
+                if (matching.length !== 1) return { problem: 'এই আইডি একাধিক রিটেইলারে আছে।' };
+                const retailer = matching[0];
+                if ((route && route !== String(retailer.route ?? '').trim()) || (named.length && !named.includes(retailer))) {
+                    return { problem: 'আইডির সঙ্গে CSV-এর রুট বা ট্রেডার্সের নাম মিলছে না।' };
+                }
+                return { retailer };
+            }
+            if (named.length > 1) return { problem: 'একই রুটে একাধিক রিটেইলার মিলেছে। সঠিক আইডি দিন।' };
+            if (!named.length) return { problem: 'রিটেইলারের আইডি অথবা সঠিক রুট ও ট্রেডার্সের নাম দিন।' };
+            return { retailer: named[0] };
+        }
+
+        function hasEditableOpeningDueHistory(retailer) {
+            const openingDue = retailer.openingDue;
+            return (openingDue == null || (typeof openingDue === 'object' && !Array.isArray(openingDue))) &&
+                (retailer.openingDueHistory == null || Array.isArray(retailer.openingDueHistory));
+        }
+
+        function planRetailerCsvChanges(rawRows, opening) {
+            const header = getRetailerCsvHeader(rawRows, opening);
+            const index = indexRetailersForCsv(retailers);
+            const matches = new Map();
+            const skipped = [];
+            const skip = (line, problem) => skipped.push({ line, problem });
+            for (const row of rawRows.slice(header.skip)) {
+                const fields = header.hasId ? row.cells : ['', ...row.cells];
+                const amountIndex = opening ? 4 : 3;
+                if (row.malformed || fields.length <= amountIndex) {
+                    skip(row.line, 'CSV-এর কলাম বা উদ্ধৃতি ঠিক করুন।');
+                    continue;
+                }
+                const { retailer, problem } = matchRetailerForCsv(index, fields);
+                if (problem) { skip(row.line, problem); continue; }
+                const enteredAmount = parseRetailerCsvAmount(fields[amountIndex]);
+                if (enteredAmount === null) { skip(row.line, 'টাকার ঘরে একটি সঠিক সংখ্যা দিন।'); continue; }
+                const date = opening ? parseFlexibleDateToISO(fields[3]) : null;
+                if (opening && !date) { skip(row.line, 'তারিখটি YYYY-MM-DD আকারে লিখুন।'); continue; }
+                if (opening && !hasEditableOpeningDueHistory(retailer)) {
+                    skip(row.line, 'এই রিটেইলারের আগের বাকির রেকর্ড আগে মিলিয়ে দেখুন।');
+                    continue;
+                }
+                const value = opening ? Math.round(enteredAmount) : enteredAmount;
+                const oldAmount = parseRetailerCsvAmount(opening ? retailer.openingDue?.amount : retailer.creditLimit);
+                const oldDate = opening ? getSavedOpeningDueISO(retailer.openingDue?.date) : null;
+                if (!matches.has(retailer)) matches.set(retailer, []);
+                matches.get(retailer).push({
+                    retailer, fields, line: row.line, value, date, oldAmount, oldDate,
+                    confirmedId: String(retailer.id ?? '').trim()
+                });
+            }
+
+            const changes = [];
+            let same = 0;
+            for (const candidateRows of matches.values()) {
+                if (candidateRows.length > 1) {
+                    candidateRows.forEach(row => skip(row.line, 'CSV-তে এই রিটেইলার একাধিকবার আছে। একটি সারি রাখুন।'));
+                    continue;
+                }
+                const row = candidateRows[0];
+                if (row.value === row.oldAmount && row.date === row.oldDate) same++;
+                else changes.push(row);
+            }
+            skipped.sort((a, b) => a.line - b.line);
+            return { changes, skipped, same };
+        }
+
+        async function saveRetailerCsvChanges(changes, opening, expectedHash) {
+            const ref = db.collection('sales_system').doc('appData');
+            const now = Date.now();
+            const changedOn = getSystemDateString();
+            await db.runTransaction(async transaction => {
+                const snapshot = await transaction.get(ref);
+                const current = snapshot.data();
+                if (!Array.isArray(current?.retailers)) throw new Error('__APPDATA_MISSING__');
+                if (getCoreDataHash(current) !== expectedHash) throw new Error('__EXTERNAL_CHANGE__');
+                const index = indexRetailersForCsv(current.retailers);
+                const selected = new Map();
+                for (const change of changes) {
+                    const { retailer } = matchRetailerForCsv(index, change.fields);
+                    if (!retailer || selected.has(retailer)) throw new Error('__EXTERNAL_CHANGE__');
+                    if (opening && !hasEditableOpeningDueHistory(retailer)) throw new Error('__EXTERNAL_CHANGE__');
+                    const id = String(retailer.id ?? '').trim();
+                    const previousAmount = parseRetailerCsvAmount(opening ? retailer.openingDue?.amount : retailer.creditLimit);
+                    const previousDate = opening ? getSavedOpeningDueISO(retailer.openingDue?.date) : null;
+                    if ((id && id !== change.confirmedId) || previousAmount !== change.oldAmount || previousDate !== change.oldDate) {
+                        throw new Error('__EXTERNAL_CHANGE__');
+                    }
+                    selected.set(retailer, change);
+                }
+                const update = retailer => {
+                    const change = selected.get(retailer);
+                    if (!change) return retailer;
+                    if (!opening) return { ...retailer, creditLimit: change.value };
+                    const old = retailer.openingDue || null;
+                    const revised = {
+                        ...retailer,
+                        openingDue: { ...old, id: old?.id || ('OPEN_' + now + '_' + change.line), date: isoToSystemDate(change.date), amount: change.value }
+                    };
+                    if (old) {
+                        revised.openingDueHistory = (retailer.openingDueHistory || [])
+                            .concat({ ...old, replacedOn: changedOn, replacedBy: 'CSV' });
+                    }
+                    const forCalculation = revised.id ? revised : { ...revised, id: change.retailer.id };
+                    revised.currentDue = recalculateRetailerDue(forCalculation);
+                    return revised;
+                };
+                const revisedRetailers = opening
+                    ? withLedgerIndex(() => current.retailers.map(update))
+                    : current.retailers.map(update);
+                transaction.update(ref, { retailers: revisedRetailers, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+            });
+        }
+
+        let retailerCsvBusy = false;
+        async function importRetailerBalanceFromCsv(file, kind) {
+            if (!file || retailerCsvBusy) return;
+            const input = document.getElementById(kind + 'CsvInput');
+            const result = document.getElementById(kind + 'CsvResult');
+            const opening = kind === 'openingDue';
+            const label = opening ? 'আগের বাকি' : 'ক্রেডিট লিমিট';
+            let skipped = [];
+            const report = message => {
+                result.hidden = false;
+                result.textContent = [message, ...skipped.map(row => 'লাইন ' + row.line + ' — ' + row.problem)].join('\n');
+            };
+            retailerCsvBusy = true;
+            input.disabled = true;
+            result.hidden = true;
+            try {
+                if (!checkConnectionOrAlert()) return;
+                if (!initialDataLoaded || !serverDataWasLoaded || !lastServerCoreHash ||
+                    (opening && (!invoicesFirstLoadDone || !collectionsFirstLoadDone))) {
+                    report('হিসাবের তথ্য লোড হওয়া পর্যন্ত অপেক্ষা করুন।');
                     return;
                 }
-                ret.creditLimit = limit;
-                updated++;
-            });
-
-            if (updated > 0) { if (!(await syncToFirebase())) return; }
-            document.getElementById('creditLimitCsvInput').value = '';
-            alert(`CSV থেকে ${updated}টি রিটেইলারের ক্রেডিট লিমিট সেট হয়েছে।${skipped > 0 ? ` ${skipped}টি সারি বাদ দেওয়া হয়েছে (রিটেইলার/টাকা ঠিক নেই) — সারি নং: ${skippedRows.join(', ')}` : ''}`);
+                const rows = parseRetailerCsvRows(await file.text());
+                const expectedHash = lastServerCoreHash;
+                const plan = planRetailerCsvChanges(rows, opening);
+                skipped = plan.skipped;
+                const summary = 'পরিবর্তনযোগ্য ' + plan.changes.length + 'টি · বাদ ' + skipped.length + 'টি · একই মান ' + plan.same + 'টি';
+                report(summary);
+                if (plan.changes.length === 0) return;
+                const example = plan.changes.slice(0, 8).map(row => {
+                    const old = row.oldAmount === null ? 'খালি' : row.oldAmount.toLocaleString('en-US');
+                    const date = opening ? ' (' + row.date + ')' : '';
+                    return row.retailer.route + ' · ' + displayTraderName(row.retailer.trader) + ' — '
+                        + old + ' → ' + row.value.toLocaleString('en-US') + ' ৳' + date;
+                });
+                const more = plan.changes.length > example.length ? '\nআরও ' + (plan.changes.length - example.length) + 'টি পরিবর্তন' : '';
+                const omitted = skipped.length ? '\nবাদ পড়া লাইন দেখুন CSV বক্সে।' : '';
+                if (!confirm(label + ' CSV\n' + summary + '\n\n' + example.join('\n') + more + omitted + '\n\nপরিবর্তন সেভ করবেন?')) {
+                    report('আমদানি বাতিল হয়েছে। ' + summary);
+                    return;
+                }
+                await saveRetailerCsvChanges(plan.changes, opening, expectedHash);
+                report(label + ' সেভ হয়েছে ' + plan.changes.length + 'টি · বাদ ' + skipped.length + 'টি · একই মান ' + plan.same + 'টি');
+            } catch (error) {
+                console.error('Retailer CSV save failed:', error);
+                if (error.message === '__EXTERNAL_CHANGE__') report('রিটেইলারের তথ্য বদলেছে। তালিকা হালনাগাদ করে CSV আবার যাচাই করুন।');
+                else report('CSV আমদানি নিশ্চিত করা যায়নি। সংযোগ ও বর্তমান হিসাব দেখে আবার চেষ্টা করুন।');
+            } finally {
+                input.value = '';
+                input.disabled = false;
+                retailerCsvBusy = false;
+            }
         }
+
+        function importOpeningDueFromCSV(file) { return importRetailerBalanceFromCsv(file, 'openingDue'); }
+        function importCreditLimitFromCSV(file) { return importRetailerBalanceFromCsv(file, 'creditLimit'); }
 
         // CSV থেকে একসাথে অনেক পণ্যের স্টক যোগ করা — কলাম: পণ্যের নাম, পিস সংখ্যা
         async function importStockFromCSV(file) {
@@ -9373,14 +9713,17 @@ function renderStockMultiProductList() {
             if (kind === 'openingDue') {
                 if ((retailers || []).length === 0) { alert('এখনো কোনো রিটেইলার যোগ করা নেই।'); return; }
                 const rows = [['আইডি (মুছবেন না)', 'রুট', 'ট্রেডার্সের নাম', 'তারিখ', 'আগের বাকির পরিমাণ', 'ব্যক্তির নাম']];
-                retailers.forEach(r => rows.push([r.id || '', r.route || '', r.trader || '', getLocalISODate(), (r.openingDue && r.openingDue.amount) || '', r.name || '']));
+                retailers.forEach(r => {
+                    const date = r.openingDue ? (getSavedOpeningDueISO(r.openingDue.date) || '') : getLocalISODate();
+                    rows.push([r.id ?? '', r.route || '', r.trader || '', date, r.openingDue?.amount ?? '', r.name || '']);
+                });
                 downloadCSVFile(rows, 'opening_due_current_retailers.csv');
                 return;
             }
             if (kind === 'creditLimit') {
                 if ((retailers || []).length === 0) { alert('এখনো কোনো রিটেইলার যোগ করা নেই।'); return; }
                 const rows = [['আইডি (মুছবেন না)', 'রুট', 'ট্রেডার্সের নাম', 'ক্রেডিট লিমিট', 'ব্যক্তির নাম']];
-                retailers.forEach(r => rows.push([r.id || '', r.route || '', r.trader || '', r.creditLimit || '', r.name || '']));
+                retailers.forEach(r => rows.push([r.id ?? '', r.route || '', r.trader || '', r.creditLimit ?? '', r.name || '']));
                 downloadCSVFile(rows, 'credit_limit_current_retailers.csv');
                 return;
             }
@@ -9714,7 +10057,7 @@ function renderStockMultiProductList() {
                 stocks: stocks || [],
                 stockLogs: stockLogs || [],
                 retailers: retailers || [],
-                invoices: invoices || [],
+                invoices: invoices.map(inv => archivedInvoicesById.get(inv.id)?.data || inv),
                 retailerCollections: retailerCollectionsLive || [],
                 onlineOrders: onlineOrders || [],
                 onlineCollections: onlineCollections || [],
@@ -9772,9 +10115,9 @@ function renderStockMultiProductList() {
                     <td style="text-align:center; white-space:nowrap;">${avgDiscount>0?avgDiscount.toFixed(2)+'%':'-'}</td>
                     <td style="text-align:right; white-space:nowrap;">${amount.toLocaleString('en-US')} ৳</td>
                     <td style="text-align:center; white-space:nowrap;">
-                        <button class="btn-action btn-view" onclick="viewCashMemo('${inv.id}')">ভিউ</button>
-                        <button class="btn-action btn-edit" onclick="openSalesModal('${inv.id}')">এডিট</button>
-                        <button class="btn-action btn-delete" onclick="deleteInvoice('${inv.id}'); generateSalesDateRangeReport();">ডিলিট</button>
+                        <button class="btn-action btn-view" onclick="viewCashMemo(${jsArg(inv.id)})">ভিউ</button>
+                        <button class="btn-action btn-edit" onclick="openSalesModal(${jsArg(inv.id)})">এডিট</button>
+                        <button class="btn-action btn-delete" onclick="deleteInvoice(${jsArg(inv.id)}); generateSalesDateRangeReport();">ডিলিট</button>
                     </td>
                 </tr>`;
             });
@@ -10675,7 +11018,7 @@ function renderStockMultiProductList() {
             ledgerLastAutoSyncedDate = today;
             const rs=document.getElementById('ledgerRouteSelect');
             rs.innerHTML='<option value="">-- রুট নির্বাচন করুন --</option>';
-            routes.forEach(r=>rs.innerHTML += `<option value="${r}">${r}</option>`);
+            routes.forEach(r=>rs.innerHTML += `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`);
             document.getElementById('ledgerRetailerSelect').innerHTML='<option value="">-- প্রথমে রুট নির্বাচন করুন --</option>';
             document.getElementById('ledgerResult').innerHTML='';
             resetLedgerTypeFilter();
@@ -10708,7 +11051,7 @@ function renderStockMultiProductList() {
 
             const rs = document.getElementById('ledgerRouteSelect');
             rs.innerHTML = '<option value="">-- রুট নির্বাচন করুন --</option>';
-            routes.forEach(r => rs.innerHTML += `<option value="${r}">${r}</option>`);
+            routes.forEach(r => rs.innerHTML += `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`);
             rs.value = ret.route || '';
 
             loadLedgerRetailers();
@@ -10805,13 +11148,13 @@ function renderStockMultiProductList() {
                     <td style="white-space:nowrap;">__SNO__</td>
                     <td style="white-space:nowrap;">${escapeHtml(r.date)}</td>
                     <td style="white-space:nowrap;">${escapeHtml(r.type)}</td>
-                    <td style="white-space:nowrap;">${(r.transactionType === 'invoice' && r.id) ? `<a href="#" class="ledger-inv-link" title="ইনভয়েস দেখুন" onclick="viewLedgerInvoice('${r.id}'); return false;">${escapeHtml(r.ref)}</a>` : escapeHtml(r.ref)}</td>
+                    <td style="white-space:nowrap;">${(r.transactionType === 'invoice' && r.id) ? `<a href="#" class="ledger-inv-link" title="ইনভয়েস দেখুন" onclick="viewLedgerInvoice(${jsArg(r.id)}); return false;">${escapeHtml(r.ref)}</a>` : escapeHtml(r.ref)}</td>
                     <td style="text-align:right; white-space:nowrap;">${r.sales.toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;">${r.credit.toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;">${r.collection.toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;">${(r.cashDepositAmount || 0).toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;"><b>${running.toLocaleString('en-US')} ৳</b></td>
-                    <td style="text-align:center; white-space:nowrap;"><button class="btn-action btn-edit" onclick="editLedgerTransaction('${r.transactionType}','${r.id}')">এডিট</button><button class="btn-action btn-delete" onclick="deleteLedgerTransaction('${r.transactionType}','${r.id}')">ডিলিট</button></td>
+                    <td style="text-align:center; white-space:nowrap;"><button class="btn-action btn-edit" onclick="editLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">এডিট</button><button class="btn-action btn-delete" onclick="deleteLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">ডিলিট</button></td>
                 </tr>` });
             });
             // নতুন তারিখ উপরে, পুরোনো তারিখ নিচে — তাই array উল্টে দিয়ে সিরিয়াল
@@ -10992,7 +11335,7 @@ function renderStockMultiProductList() {
             document.getElementById('collectionDate').value=getLocalISODate();
             const rs=document.getElementById('collectionRouteSelect');
             rs.innerHTML='<option value="">-- রুট নির্বাচন করুন --</option>';
-            routes.forEach(r=>rs.innerHTML+=`<option value="${r}">${r}</option>`);
+            routes.forEach(r=>rs.innerHTML+=`<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`);
             document.getElementById('collectionRetailerSelect').innerHTML='<option value="">-- প্রথমে রুট নির্বাচন করুন --</option>';
             document.getElementById('collectionAmount').value='';
             document.getElementById('collectionNote').value='';
@@ -11073,6 +11416,7 @@ function renderStockMultiProductList() {
 
         async function saveCollectionInternal(){
             if(!checkConnectionOrAlert()) return;
+            const approvalReqId = pendingApprovalReqId;
             const date=document.getElementById('collectionDate').value;
             const idx=document.getElementById('collectionRetailerSelect').value;
             const amount=Math.round(Number(document.getElementById('collectionAmount').value||0));
@@ -11082,7 +11426,7 @@ function renderStockMultiProductList() {
             // এডমিন থেকে ম্যানুয়ালি কালেকশন করলে, "ব্যবহারকারী" হিসেবে সেট
             // করা নামটা এখানে স্বয়ংক্রিয়ভাবে বসিয়ে দেওয়া হচ্ছে (এসপিও-র
             // নামের মতোই), যাতে পরে বোঝা যায় কে এই কালেকশনটা করেছিলেন।
-            if (!pendingApprovalReqId && OPERATOR_NAME) {
+            if (!approvalReqId && OPERATOR_NAME) {
                 note = note ? `${OPERATOR_NAME} — ${note}` : OPERATOR_NAME;
             }
             if(!date||idx===''){alert('তারিখ ও রিটেইলার নির্বাচন করুন।');return;}
@@ -11107,12 +11451,12 @@ function renderStockMultiProductList() {
             };
             let colRefForVerify = null;
             try {
-                if (pendingApprovalReqId) {
+                if (approvalReqId) {
                     // [সংশোধন ১৩] এসপিও রিকোয়েস্ট অ্যাপ্রুভ: Firebase-এ রিকোয়েস্টটা এখনো
                     // "pending" আছে কি না যাচাই করে তবেই কালেকশন লেখা হয় (transaction)।
                     // আর কালেকশনের আইডি রিকোয়েস্টের আইডি থেকে বানানো হয়, তাই দুই ডিভাইস
                     // থেকে একসাথে অ্যাপ্রুভ করলেও কালেকশন দুইবার তৈরি হতে পারে না।
-                    const reqId = pendingApprovalReqId;
+                    const reqId = approvalReqId;
                     newEntry.id = 'RCOL_REQ_' + reqId;
                     newEntry.onlineRequestId = reqId;
                     const reqRef = db.collection('online_collections').doc(reqId);
@@ -11124,7 +11468,11 @@ function renderStockMultiProductList() {
                         const st = reqSnap.exists ? (reqSnap.data().status || 'pending') : 'missing';
                         if (st !== 'pending' || colSnap.exists) throw new Error('__ALREADY_HANDLED__:' + st);
                         transaction.set(colRef, newEntry);
-                        transaction.set(reqRef, { status: 'approved', approvedCollectionId: newEntry.id }, { merge: true });
+                        transaction.update(reqRef, {
+                            status: 'approved',
+                            approvedCollectionId: newEntry.id,
+                            approvedAmount: newEntry.amount
+                        });
                     });
                 } else {
                     // সরাসরি এডমিন থেকে কালেকশন — আগের মতোই
@@ -11140,7 +11488,7 @@ function renderStockMultiProductList() {
                     const st = String(e.message).split(':')[1] || '';
                     alert(st === 'approved' ? 'এই কালেকশন রিকোয়েস্টটা আগেই অ্যাপ্রুভ হয়ে গেছে (হয়তো অন্য ডিভাইস থেকে)। তাই আবার কালেকশন যোগ করা হয়নি।'
                         : (st === 'rejected' ? 'এই রিকোয়েস্টটা আগেই বাতিল করা হয়েছে। কালেকশন যোগ করা হয়নি।' : 'এই রিকোয়েস্টটা আর পাওয়া যাচ্ছে না বা আগেই প্রসেস হয়েছে। কালেকশন যোগ করা হয়নি।'));
-                    pendingApprovalReqId = null;
+                    if (pendingApprovalReqId === approvalReqId) pendingApprovalReqId = null;
                     renderOnlineCollectionsList();
                     return;
                 }
@@ -11160,8 +11508,10 @@ function renderStockMultiProductList() {
                     return;
                 }
             }
-            if (pendingApprovalReqId) {
-                pendingApprovalReqId = null;
+            if (approvalReqId) {
+                if (pendingApprovalReqId === approvalReqId) pendingApprovalReqId = null;
+                const request = onlineCollections.find(entry => entry?.id === approvalReqId);
+                if (request) Object.assign(request, { status: 'approved', approvedCollectionId: newEntry.id, approvedAmount: newEntry.amount });
                 renderOnlineCollectionsList();
             }
             // এখানে ম্যানুয়ালি retailerCollectionsLive-এ push করা হচ্ছে না —
@@ -11358,6 +11708,7 @@ function renderStockMultiProductList() {
     let cashExpenses = [];
     let cashExpensesUnsubscribe = null;
     let cashExpensesFirstLoadDone = false;
+    let cashExpenseEditForm = null;
 
     const CASH_EXPENSE_CATEGORIES = [
         { value: 'purchase', label: 'পণ্য কেনা' },
@@ -11468,6 +11819,7 @@ function renderStockMultiProductList() {
             startCashExpensesListener();
         }
         const entry = editId ? (cashExpenses || []).find(e => e && e.id === editId) : null;
+        if (editId && !entry) { alert('খরচের এন্ট্রিটি পাওয়া যায়নি।'); return; }
         document.getElementById('editCashExpenseId').value = editId || '';
         document.getElementById('cashExpenseModalTitle').innerText = entry ? 'খরচ এডিট করুন' : 'নতুন খরচ যোগ করুন';
         document.getElementById('cashExpenseCategory').value = entry ? entry.category : 'daily_expense';
@@ -11476,27 +11828,37 @@ function renderStockMultiProductList() {
         document.getElementById('cashExpenseAmount').value = entry ? entry.amount : '';
         document.getElementById('cashExpenseParty').value = entry ? (entry.party || '') : '';
         document.getElementById('cashExpenseNote').value = entry ? (entry.note || '') : '';
+        cashExpenseEditForm = entry ? { id: editId, values: readCashExpenseForm() } : null;
         document.getElementById('cashExpenseModal').style.display = 'flex';
         updateCashExpenseCategoryHint();
+    }
+
+    function readCashExpenseForm() {
+        return {
+            category: document.getElementById('cashExpenseCategory').value,
+            date: document.getElementById('cashExpenseDate').value,
+            amount: document.getElementById('cashExpenseAmount').valueAsNumber,
+            party: document.getElementById('cashExpenseParty').value.trim(),
+            note: document.getElementById('cashExpenseNote').value.trim()
+        };
     }
 
     async function saveCashExpense() {
         if (!checkConnectionOrAlert()) return;
         const editId = document.getElementById('editCashExpenseId').value;
-        const category = document.getElementById('cashExpenseCategory').value;
-        const dateISO = document.getElementById('cashExpenseDate').value;
-        const amount = parseFloat(document.getElementById('cashExpenseAmount').value);
-        const party = document.getElementById('cashExpenseParty').value.trim();
-        const note = document.getElementById('cashExpenseNote').value.trim();
-        if (!category) { alert('খরচের ধরন নির্বাচন করুন।'); return; }
-        if (!dateISO) { alert('তারিখ নির্বাচন করুন।'); return; }
-        if (!Number.isFinite(amount) || amount <= 0) { alert('সঠিক টাকার পরিমাণ লিখুন (০-এর বেশি)।'); return; }
+        const form = readCashExpenseForm();
+        if (!form.category) { alert('খরচের ধরন নির্বাচন করুন।'); return; }
+        if (!form.date) { alert('তারিখ নির্বাচন করুন।'); return; }
+        if (!Number.isFinite(form.amount) || form.amount <= 0) { alert('সঠিক টাকার পরিমাণ লিখুন (০-এর বেশি)।'); return; }
+        if (editId && cashExpenseEditForm?.id !== editId) { alert('খরচের এন্ট্রিটি আবার খুলুন।'); return; }
         const id = editId || ('CFLOW_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
+        // এডিটে শুধু ফর্মে পরিবর্তিত ঘরগুলো লিখি। বাতিল বা সক্রিয় করা আলাদা কাজ।
+        const fields = editId
+            ? Object.fromEntries(Object.entries(form).filter(([key, value]) => value !== cashExpenseEditForm.values[key]))
+            : { ...form, id, type: 'expense', voided: false };
+        if (fields.date) fields.date = isoToSystemDate(fields.date);
         const entry = {
-            id, type: 'expense', category,
-            date: isoToSystemDate(dateISO),
-            amount, party, note,
-            voided: false,
+            ...fields,
             // [নতুন] সেভ "ব্যর্থ" দেখালেও Firebase-এ আসলে পৌঁছে গিয়ে থাকতে
             // পারে কি না, পরে যাচাই করার জন্য (ইনভয়েস/কালেকশনের মতোই)।
             saveToken: 'ST_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10),
@@ -11504,9 +11866,11 @@ function renderStockMultiProductList() {
         };
         const expenseRef = db.collection('cash_expenses').doc(id);
         try {
-            await expenseRef.set(entry, { merge: true });
+            if (editId) await expenseRef.update(entry);
+            else await expenseRef.set(entry, { merge: true });
         } catch (e) {
             console.error('Cash expense save failed:', e);
+            if (editId && e.code === 'not-found') { alert('খরচের এন্ট্রিটি পাওয়া যায়নি।'); return; }
             // [নতুন] নেট চলে যাওয়ায় শুধু response হারিয়ে থাকতে পারে, অথচ
             // Firebase-এ আসলে সেভ হয়ে থাকতে পারে — তাই আবার সেভ করলে ডুপ্লিকেট
             // খরচ হয়ে যাওয়া ঠেকাতে সরাসরি Firebase থেকে যাচাই করা হচ্ছে।
@@ -11886,8 +12250,10 @@ function renderStockMultiProductList() {
     }
 
     function halkhataDaysLeft(iso) {
+        if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
         const t = new Date(getLocalISODate() + 'T00:00:00');
         const d = new Date(iso + 'T00:00:00');
+        if (toLocalISODate(d) !== iso) return null;
         return Math.round((d - t) / 86400000);
     }
 
@@ -11951,17 +12317,19 @@ function renderStockMultiProductList() {
             .filter(d => Array.isArray(d.dates) && d.dates.length)
             .map(d => {
                 const rr = halkhataResolveRetailer(d);
-                const dates = d.dates.slice().sort();
+                const dates = d.dates.map(date => typeof date === 'string' ? date : '').sort();
                 const lefts = dates.map(halkhataDaysLeft);
-                const upcoming = lefts.filter(n => n >= 0);
+                const valid = lefts.filter(Number.isFinite);
+                const upcoming = valid.filter(n => n >= 0);
                 const nearest = upcoming.length ? Math.min(...upcoming) : null;
-                return { d, rr, dates, lefts, nearest, lastPast: Math.max(...lefts) };
+                return { rr, dates, lefts, nearest, lastPast: valid.length ? Math.max(...valid) : null };
             })
             .filter(x => !routeFilter || x.rr.route === routeFilter);
         rows.sort((a, b) => {
             if (a.nearest !== null && b.nearest !== null) return a.nearest - b.nearest;
             if (a.nearest !== null) return -1;
             if (b.nearest !== null) return 1;
+            if (a.lastPast === null || b.lastPast === null) return Number(a.lastPast === null) - Number(b.lastPast === null);
             return b.lastPast - a.lastPast;
         });
         const soon = rows.filter(x => x.nearest !== null && x.nearest <= 7).length;
@@ -11970,14 +12338,17 @@ function renderStockMultiProductList() {
         const box = document.getElementById('halkhataResult');
         if (!rows.length) { box.innerHTML = '<div style="padding:20px; color:#666;">এখনো কোনো হালখাতার তারিখ জমা দেওয়া হয়নি।</div>'; return; }
         const dateCell = (iso, n) => {
-            if (!iso) return '<span style="color:#999;">—</span>';
+            if (iso == null || iso === '') return '<span style="color:#999;">—</span>';
+            if (n === null) {
+                return '<div>' + escapeHtml(iso) + '</div><span style="color:#b45309;">তারিখ যাচাই করুন</span>';
+            }
             const c = halkhataDaysColor(n);
-            return '<div style="white-space:nowrap; font-weight:bold;">' + halkhataFmtDate(iso) + '</div>' +
+            return '<div style="white-space:nowrap; font-weight:bold;">' + escapeHtml(halkhataFmtDate(iso)) + '</div>' +
                 '<span style="display:inline-block; margin-top:3px; padding:1px 8px; border-radius:10px; font-size:11.5px; background:' + c.bg + '; color:' + c.fg + ';">' + halkhataDaysLabel(n) + '</span>';
         };
         const body = rows.map((x, i) => {
             const c = x.nearest !== null ? halkhataDaysColor(x.nearest) : halkhataDaysColor(-1);
-            const nearestText = x.nearest !== null ? halkhataDaysLabel(x.nearest) : 'শেষ হয়েছে';
+            const nearestText = x.nearest !== null ? halkhataDaysLabel(x.nearest) : (x.lastPast === null ? 'তারিখ যাচাই করুন' : 'শেষ হয়েছে');
             return '<tr>' +
                 '<td>' + toBanglaNumber(i + 1) + '</td>' +
                 '<td>' + escapeHtml(x.rr.route) + '</td>' +
@@ -12123,8 +12494,8 @@ function renderStockMultiProductList() {
                 <td style="word-break:break-word;">${escapeHtml(e.party || '')}</td>
                 <td style="word-break:break-word;">${escapeHtml(e.note || '')}</td>
                 <td style="text-align:center; white-space:nowrap;">
-                    <button class="btn-action btn-edit" onclick="openCashExpenseModal('${e.id}')">এডিট</button>
-                    <button class="btn-action btn-delete" onclick="voidCashExpense('${e.id}')">${e.voided ? 'সক্রিয় করুন' : 'বাতিল করুন'}</button>
+                    <button class="btn-action btn-edit" onclick="openCashExpenseModal(${jsArg(e.id)})">এডিট</button>
+                    <button class="btn-action btn-delete" onclick="voidCashExpense(${jsArg(e.id)})">${e.voided ? 'সক্রিয় করুন' : 'বাতিল করুন'}</button>
                 </td>
             </tr>`; }).join('');
 
