@@ -278,6 +278,7 @@
         /* কালেকশন/অন্য যেকোনো পপ-আপের ভেতর থেকে লেজার খোলা হলেও এটা
            সবসময় সবার উপরে দেখা যাবে — বন্ধ করলে নিচের পপ-আপে ফিরে যাবে। */
         #customerLedgerModal { z-index: 2100; }
+        #identityChangePreviewModal { z-index: 2100; }
         /* লেজার থেকে ইনভয়েস ভিউ করলে মেমো লেজারের উপরে দেখা যাবে */
         #cashMemoModal { z-index: 2250; }
         .ledger-inv-link { color: #1a5fb4; font-weight: bold; text-decoration: underline; cursor: pointer; }
@@ -1558,7 +1559,7 @@ body.edit-modal-open { overflow: hidden !important; }
         </div>
     </div>
 
-    <div id="appMainWrapper" style="display:none;">
+    <div id="appMainWrapper" style="display:none !important;">
 
     <div class="header-top">
         <div class="logo-container">
@@ -1636,8 +1637,10 @@ body.edit-modal-open { overflow: hidden !important; }
                 <ul class="dropdown">
                     <li><a data-slug="DownloadBackup" onclick="downloadFullDataBackup()">ব্যাকআপ ডাউনলোড করুন</a></li>
                     <li><a data-slug="Restore" onclick="document.getElementById('restoreBackupInput').click()">রিস্টোর করুন</a></li>
+                    <li><a data-slug="LegacyDueReview" onclick="openLegacyDueReview()">পুরোনো বাকি যাচাই</a></li>
                     <li><a data-slug="DuplicateRetailer" onclick="openDuplicateRetailerFinder()">ডুপ্লিকেট রিটেইলার খুঁজুন</a></li>
-                    <li><a data-slug="OrphanInvoice" onclick="openOrphanInvoiceFinder()">এতিম ইনভয়েস খুঁজুন (রিটেইলার নেই)</a></li>
+                    <li><a data-slug="OrphanInvoice" onclick="openOrphanInvoiceFinder()">ইনভয়েসের রিটেইলার যাচাই</a></li>
+                    <li><a data-slug="BackfillCodePreview" onclick="openBackfillCodePreview()">পুরোনো কোডের প্রিভিউ</a></li>
                     <li><a data-slug="BackfillCodes" onclick="backfillAllCodes()">পুরোনো সবার কোড বসান</a></li>
                     <li><a data-slug="DataUsage" onclick="openDataUsageMeter()">📊 ডাটা ব্যবহার মাপুন (Firebase রিড)</a></li>
                 </ul>
@@ -1664,37 +1667,41 @@ body.edit-modal-open { overflow: hidden !important; }
         <input type="file" id="restoreBackupInput" accept=".json" style="display:none" onchange="restoreFromBackupJSON(this.files[0])">
     </div>
 
+    <div class="modal-overlay" id="backupRestorePreviewModal">
+        <div class="modal-box" style="width:760px; max-width:96%;">
+            <div class="modal-header">
+                <h3>ব্যাকআপ রিস্টোর প্রিভিউ</h3>
+                <span class="close-btn" onclick="closeModal('backupRestorePreviewModal')">&times;</span>
+            </div>
+            <div id="backupRestorePreviewStatus" role="status"></div>
+            <div id="backupRestorePreviewResult" style="overflow-x:auto;"></div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+                <button class="btn-submit" id="applyBackupRestoreButton" disabled onclick="applyPreviewedBackupRestore()">মিসিং রেকর্ড রিস্টোর করুন</button>
+                <button class="btn-submit" style="background:#666;" onclick="closeModal('backupRestorePreviewModal')">বন্ধ করুন</button>
+            </div>
+        </div>
+    </div>
 
 
     <!-- ডুপ্লিকেট রিটেইলার খুঁজে বের করা ও মার্জ (একত্রীকরণ) করার পপ-আপ -->
     <div class="modal-overlay" id="duplicateRetailerModal">
         <div class="modal-box" style="width: 900px; max-width: 96%;">
             <div class="modal-header">
-                <h3>ডুপ্লিকেট রিটেইলার খুঁজুন ও মার্জ করুন</h3>
+                <h3>ডুপ্লিকেট রিটেইলার যাচাই</h3>
                 <span class="close-btn" onclick="closeModal('duplicateRetailerModal')">&times;</span>
             </div>
             <div style="font-size:13px; color:#666; margin-bottom:10px;">
-                একই রুটে কাছাকাছি নাম বা একই মোবাইল নাম্বারের রিটেইলারদের গ্রুপ করে দেখানো হচ্ছে। প্রতিটা গ্রুপে যেটা রাখতে চান সেটা বেছে নিয়ে "মার্জ করুন" চাপুন — বাকিগুলোর ইনভয়েস/বাকি/কালেকশন সব বেছে নেওয়া রেকর্ডে চলে আসবে, তারপর ডুপ্লিকেটগুলো মুছে যাবে। এই কাজ ফিরিয়ে আনা যাবে না, তাই সাবধানে করুন।
+                একই মোবাইল নম্বরে পাওয়া রিটেইলারদের গ্রুপ দেখানো হচ্ছে। রাখার জন্য একটি রিটেইলার বেছে প্রিভিউতে প্রতিটি দোকানের হিসাব ও হালখাতা মিলিয়ে দেখুন।
             </div>
             <div id="duplicateRetailerResult"></div>
         </div>
     </div>
 
-    <!-- [হালনাগাদ] এতিম ইনভয়েস — আগে শুধু "মুছে ফেলা" অপশন ছিল, যেটা করলে
-         সেই ইনভয়েসের বিক্রি/বাকির হিসাব একেবারে হারিয়ে যেত (স্টক/হিসাব এলোমেলো
-         হয়ে যাওয়ার আশঙ্কা)। এখন প্রধান অপশন হলো "সঠিক রিটেইলারের সাথে যুক্ত
-         করুন" — এতে ইনভয়েসটা মুছে না দিয়ে সঠিক (বর্তমান) রিটেইলারের সাথে আবার
-         জুড়ে দেওয়া হয়, ফলে সেই রিটেইলারের বাকির হিসাবেও এটা আবার সঠিকভাবে যোগ
-         হয়ে যায়। "মুছুন" অপশনটা রাখা হয়েছে শুধু সত্যিকারের ভুল/ডুপ্লিকেট এন্ট্রির
-         জন্য। -->
     <div class="modal-overlay" id="orphanInvoiceModal">
         <div class="modal-box" style="width: 1150px; max-width: 98%;">
             <div class="modal-header">
-                <h3>এতিম ইনভয়েস (রিটেইলারের সাথে লিংক হারিয়ে গেছে)</h3>
+                <h3>ইনভয়েসের রিটেইলার যাচাই</h3>
                 <span class="close-btn" onclick="closeModal('orphanInvoiceModal')">&times;</span>
-            </div>
-            <div style="font-size:13px; color:#666; margin-bottom:10px;">
-                এই ইনভয়েসগুলোর টাকার হিসাব, পণ্য — সবকিছু অক্ষত আছে, শুধু কোন রিটেইলারের সেটা তা আর বোঝা যাচ্ছে না (সাধারণত পুরনো রিটেইলারের নাম বদলানোর সময় এই পুরনো ইনভয়েসগুলো নাম দিয়ে লিংক করা ছিল, তাই বাদ পড়ে গেছে)। যতক্ষণ এভাবে থাকবে, ততক্ষণ এই টাকাটা কোনো রিটেইলারের বাকির হিসাবেই যোগ হচ্ছে না। <b>প্রতিটা সারিতে সঠিক (বর্তমান) রিটেইলার বেছে "যুক্ত করুন" চাপুন</b> — এতে ইনভয়েসটা আবার স্বাভাবিক হয়ে যাবে এবং সেই রিটেইলারের বাকিতে টাকাটাও যোগ হয়ে যাবে। "মুছুন" শুধু তখনই ব্যবহার করুন যখন নিশ্চিত হন এই ইনভয়েসটা আসলে ভুল/ডুপ্লিকেট।
             </div>
             <div id="orphanInvoiceResult"></div>
         </div>
@@ -1720,6 +1727,16 @@ body.edit-modal-open { overflow: hidden !important; }
                 <span class="close-btn" onclick="closeModal('dataUsageModal')">&times;</span>
             </div>
             <div id="dataUsageResult"></div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="legacyDueReviewModal">
+        <div class="modal-box" style="width:760px; max-width:96%;">
+            <div class="modal-header">
+                <h3>পুরোনো বাকি যাচাই</h3>
+                <span class="close-btn" onclick="closeModal('legacyDueReviewModal')">&times;</span>
+            </div>
+            <div id="legacyDueReviewResult"></div>
         </div>
     </div>
 
@@ -2301,6 +2318,20 @@ body.edit-modal-open { overflow: hidden !important; }
     </div>
 
     <!-- ৩. রুট পপ-আপ -->
+    <div class="modal-overlay" id="identityChangePreviewModal">
+        <div class="modal-box" style="width:820px;max-width:96%;">
+            <div class="modal-header">
+                <h3 id="identityChangePreviewTitle"></h3>
+                <span class="close-btn" onclick="closeModal('identityChangePreviewModal')">&times;</span>
+            </div>
+            <div id="routeChangePreviewFields" class="form-group">
+                <label for="routeChangePreviewName">প্রস্তাবিত রুটের নাম</label>
+                <input id="routeChangePreviewName" type="text" oninput="renderRouteChangePreview()">
+            </div>
+            <div id="identityChangePreviewResult" style="overflow-x:auto;" aria-live="polite"></div>
+        </div>
+    </div>
+
     <div class="modal-overlay" id="routeModal">
         <div class="modal-box">
             <div class="modal-header">
@@ -2744,11 +2775,6 @@ body.edit-modal-open { overflow: hidden !important; }
         ];
 
         const defaultRoutes = ["ধুনট", "বিলচাপরি", "বিশ্ব হরিগাছা", "গোসাইবাড়ি", "সোনাহাটা", "সোনামুখী"];
-        const defaultRetailers = [
-            {route: "ধুনট", name: "মোঃআশাদুল হক", trader: "মা বীজ ভান্ডার", address: "ধুনট বাজার", mobile: "1720190902", currentDue: 0},
-            {route: "ধুনট", name: "মোঃশাহিন আলম", trader: "মা ট্রেডার্স এন্ড বীজ ভান্ডার", address: "ধুনট বাজার", mobile: "1712466692", currentDue: 0},
-            {route: "ধুনট", name: "মোঃপিয়ার আলী", trader: "তানিয়া বীজ ভান্ডার", address: "ধুনট বাজার", mobile: "1712869297", currentDue: 0}
-        ];
 
         let routes = [];
         let routeCodes = {}; // { "ধুনট": "DHU", ... } — রিটেইলার কোড বানাতে ব্যবহার হয়
@@ -2805,10 +2831,16 @@ body.edit-modal-open { overflow: hidden !important; }
         // সেভ হয় — পুরোনো এন্ট্রিগুলো আগের জায়গাতেই অক্ষত থাকে, কিছু মোছা হয়নি।
         let retailerCollectionsUnsubscribe = null;
         let retailerCollectionsLive = [];
+        let retailerCollectionDocumentIds = [];
 
         // ===== Firebase data-loss protection =====
         let lastServerCoreHash = null;
         let serverDataWasLoaded = false;
+        let retailerListUnavailable = false;
+        function hasStoredRetailerList(data) {
+            return Array.isArray(data?.retailers) && data.retailers.every(retailer =>
+                retailer && typeof retailer === 'object' && !Array.isArray(retailer));
+        }
         function getCoreDataForHash(source) {
             const d = source || {};
             return { routes: Array.isArray(d.routes) ? d.routes : [], routeCodes: (d.routeCodes && typeof d.routeCodes === 'object') ? d.routeCodes : {}, products: Array.isArray(d.products) ? d.products : [], stocks: Array.isArray(d.stocks) ? d.stocks : [], stockLogs: Array.isArray(d.stockLogs) ? d.stockLogs : [], retailers: Array.isArray(d.retailers) ? d.retailers : [] };
@@ -2818,7 +2850,9 @@ body.edit-modal-open { overflow: hidden !important; }
             if (value && typeof value === 'object') { const out = {}; Object.keys(value).sort().forEach(k => { out[k] = stableObject(value[k]); }); return out; }
             return value;
         }
-        function getCoreDataHash(source) { return JSON.stringify(stableObject(getCoreDataForHash(source))); }
+        function getCoreDataHash(source) {
+            return hasStoredRetailerList(source) ? JSON.stringify(stableObject(getCoreDataForHash(source))) : null;
+        }
         // ===== সেভ ব্যর্থ হলে লোকাল ডাটা Firebase-এর শেষ সঠিক অবস্থায় ফেরানো =====
         // Firebase-এ শেষবার যে মূল ডাটা (রুট/পণ্য/স্টক/স্টক লগ/রিটেইলার) নিশ্চিতভাবে
         // আছে, তার একটা কপি এখানে রাখা হয়। কোনো সেভ ব্যর্থ হলে স্ক্রিন/মেমোরির
@@ -2937,22 +2971,44 @@ body.edit-modal-open { overflow: hidden !important; }
             unsubscribeAllFirebaseListeners();
 
             firestoreUnsubscribe = db.collection("sales_system").doc("appData")
-                .onSnapshot((doc) => {
-                    isConnectedToDB = true; // ডাটাবেজ কানেক্টেড হলে স্ট্যাটাস ট্রু হবে
+                .onSnapshot({ includeMetadataChanges: true }, (doc) => {
+                    if (doc.metadata.fromCache || doc.metadata.hasPendingWrites) return;
                     const data = doc.data();
+                    const incomingCoreHash = doc.exists ? getCoreDataHash(data) : null;
+                    if (!incomingCoreHash) {
+                        serverDataWasLoaded = false;
+                        lastServerCoreHash = null;
+                        lastServerCoreData = null;
+                        initialDataLoaded = false;
+                        isConnectedToDB = false;
+                        retailerListUnavailable = true;
+                        updateConnectionIndicator(false, doc.exists ? 'রিটেইলারের তালিকা পাওয়া যায়নি' : 'appData পাওয়া যায়নি');
+                        updateDashboardStats();
+                        return;
+                    }
+                    retailerListUnavailable = false;
+                    isConnectedToDB = true;
                     const archiveViewUpdated = loadEmbeddedInvoices(data?.invoices);
-                    if (doc.exists) {
-                        lastServerCoreHash = getCoreDataHash(data);
+                    const reuseCore = initialDataLoaded && serverDataWasLoaded && lastServerCoreHash === incomingCoreHash;
+                    if (reuseCore) {
+                        // সেটিংসের মতো আলাদা ফিল্ড বদলালে মূল ডাটা আবার প্রস্তুত ও সেভ করার দরকার নেই।
+                        appSettings = { ...DEFAULT_APP_SETTINGS, ...getStoredAppSettings(data) };
+                        applyHalkhataVisibility();
+                        renderStocks();
+                        if (archiveViewUpdated) renderCustomerDueReport();
+                        updateDashboardStats();
+                    } else {
+                        lastServerCoreHash = incomingCoreHash;
                         serverDataWasLoaded = true;
                         // An explicitly saved empty array is valid. Defaults are used only
                         // when the field has never existed in the database.
                         routes = Array.isArray(data.routes) ? data.routes : defaultRoutes;
                         routeCodes = (data.routeCodes && typeof data.routeCodes === 'object') ? data.routeCodes : {};
-                        retailers = Array.isArray(data.retailers) ? data.retailers : defaultRetailers;
+                        retailers = data.retailers;
                         stocks = data.stocks || [];
                         stockLogs = Array.isArray(data.stockLogs) ? data.stockLogs : [];
                         products = Array.isArray(data.products) ? data.products : defaultProducts;
-                        appSettings = (data.appSettings && typeof data.appSettings === 'object') ? { ...DEFAULT_APP_SETTINGS, ...data.appSettings } : { ...DEFAULT_APP_SETTINGS };
+                        appSettings = { ...DEFAULT_APP_SETTINGS, ...getStoredAppSettings(data) };
                     try { applyHalkhataVisibility(); } catch (e) {}
                         // আসল ডেটা সফলভাবে লোড হয়ে গেছে — এখন থেকে সেভ/সিঙ্ক
                         // করা নিরাপদ, কারণ লোকাল মেমোরি আর ফায়ারবেজের ডেটা
@@ -2993,12 +3049,6 @@ body.edit-modal-open { overflow: hidden !important; }
                         // One-time migration: store ratio-based per-piece prices for
                         // existing products that were previously carton-price only.
                         if (productPricingChanged || retailerIdsAdded) syncToFirebase();
-                    } else {
-                        serverDataWasLoaded = false;
-                        lastServerCoreHash = null;
-                        lastServerCoreData = null;
-                        initialDataLoaded = false;
-                        alert('⚠️ Firebase-এর মূল appData ডকুমেন্ট পাওয়া যাচ্ছে না। নিরাপত্তার জন্য কোনো default/খালি ডাটা Firebase-এ লেখা হয়নি।');
                     }
                     if (archiveViewUpdated) {
                         renderTodayInvoices();
@@ -3050,8 +3100,10 @@ body.edit-modal-open { overflow: hidden !important; }
             // লাইভ শোনার ব্যবস্থা -- এগুলো পুরোনো embedded collections-এর
             // সাথে মিলিয়ে বাকির হিসাব ও লেজারে দেখানো হয়।
             retailerCollectionsUnsubscribe = db.collection("retailer_collections")
-                .onSnapshot((snapshot) => {
+                .onSnapshot({ includeMetadataChanges: true }, (snapshot) => {
+                    if (snapshot.metadata.fromCache || (collectionsFirstLoadDone && !snapshot.docChanges().length)) return;
                     retailerCollectionsLive = snapshot.docs.map(d => d.data());
+                    retailerCollectionDocumentIds = snapshot.docs.map(d => d.id);
                     collectionsFirstLoadDone = true;
                     withLedgerIndex(() => retailers.forEach(r => recalculateRetailerDue(r)));
                     renderCustomerDueReport();
@@ -3112,6 +3164,8 @@ body.edit-modal-open { overflow: hidden !important; }
         });
 
         // ========== Firebase Authentication ==========
+        const ADMIN_ALLOWED_UID = 'zPSPXzGYtndHlCeWaQ8c3girI363';
+
         function doLogin() {
             const email = document.getElementById('loginEmail').value.trim();
             const password = document.getElementById('loginPassword').value;
@@ -3164,13 +3218,16 @@ body.edit-modal-open { overflow: hidden !important; }
         firebase.auth().onAuthStateChanged((user) => {
             const overlay = document.getElementById('loginOverlay');
             const appWrap = document.getElementById('appMainWrapper');
-            if (user) {
+            const errBox = document.getElementById('loginErrorMsg');
+            if (user?.uid === ADMIN_ALLOWED_UID) {
+                errBox.textContent = '';
                 overlay.style.display = 'none';
-                appWrap.style.display = '';
+                appWrap.style.removeProperty('display');
                 initAppData();
             } else {
                 unsubscribeAllFirebaseListeners();
                 isConnectedToDB = false;
+                retailerListUnavailable = false;
                 initialDataLoaded = false;
                 serverDataWasLoaded = false;
                 lastServerCoreHash = null;
@@ -3188,8 +3245,12 @@ body.edit-modal-open { overflow: hidden !important; }
                 onlineOrders = [];
                 onlineCollections = [];
                 retailerCollectionsLive = [];
+                retailerCollectionDocumentIds = [];
+                closeModal('backupRestorePreviewModal');
                 overlay.style.display = 'flex';
-                appWrap.style.display = 'none';
+                // প্রিন্টের CSS সক্রিয় থাকলেও অ্যাডমিন প্যানেল ঢাকা থাকে।
+                appWrap.style.setProperty('display', 'none', 'important');
+                errBox.textContent = user ? 'অ্যাডমিন প্যানেল খুলতে নির্ধারিত অ্যাডমিন অ্যাকাউন্ট দিয়ে লগইন করুন।' : '';
                 document.getElementById('loginPassword').value = '';
             }
         });
@@ -3204,6 +3265,10 @@ body.edit-modal-open { overflow: hidden !important; }
 
         // ইন্টারনেট বা ডাটাবেজ চেক করার জন্য সিকিউরিটি ফাংশন
         function checkConnectionOrAlert() {
+            if (retailerListUnavailable) {
+                alert('Firebase থেকে রিটেইলারের তালিকা পাওয়া যায়নি। সেভ বন্ধ আছে। পেজটি রিফ্রেশ করে আবার চেষ্টা করুন।');
+                return false;
+            }
             if (!navigator.onLine || !isConnectedToDB) {
                 alert("দুঃখিত! ইন্টারনেটের সংযোগ নেই অথবা ডাটাবেজে কানেক্টেড নয়। এই মুহূর্তে কোনো অপশন সিলেক্ট বা কাজ করা যাবে না।");
                 return false;
@@ -3253,7 +3318,7 @@ body.edit-modal-open { overflow: hidden !important; }
             if (!initialDataLoaded || !serverDataWasLoaded || !lastServerCoreHash) { restoreLocalCoreFromServer(); alert('তথ্য এখনো নিরাপদভাবে Firebase থেকে লোড হয়নি। ডাটা হারানোর ঝুঁকি এড়াতে Save বন্ধ রাখা হয়েছে। পেজটি রিফ্রেশ করে আবার চেষ্টা করুন।'); return Promise.resolve(false); }
             updateDashboardStats();
             const ref = db.collection('sales_system').doc('appData');
-            const payload = { routes, routeCodes, products, stocks, stockLogs, retailers, appSettings, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+            const payload = { routes, routeCodes, products, stocks, stockLogs, retailers, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
             const payloadCoreSnapshot = cloneCoreData(payload);
             const expectedHash = lastServerCoreHash;
             return db.runTransaction(async transaction => {
@@ -3410,7 +3475,7 @@ body.edit-modal-open { overflow: hidden !important; }
             const counterRef = orderRef ? db.collection('sales_system').doc('invoiceCounter') : null;
             invoiceObj.saveToken = 'ST_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
             const expectedHash = lastServerCoreHash;
-            const payload = { routes, routeCodes, products, stocks, stockLogs, retailers, appSettings, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+            const payload = { routes, routeCodes, products, stocks, stockLogs, retailers, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
             const payloadCoreSnapshot = cloneCoreData(payload);
             return db.runTransaction(async transaction => {
                 const appSnap = await transaction.get(appDataRef);
@@ -3802,6 +3867,13 @@ body.edit-modal-open { overflow: hidden !important; }
         }
 
         // ========== সেটিংস মেনু ==========
+        let settingsFormBaseline = null;
+
+        function getStoredAppSettings(data) {
+            const settings = data?.appSettings;
+            return settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
+        }
+
         // কম-স্টকের সংকেত কত কার্টুনের নিচে নামলে দেখাবে (ডিফল্ট ৩)। ০ দিলে সংকেত বন্ধ।
         function getLowStockThreshold() {
             const n = Number(appSettings && appSettings.lowStockThreshold);
@@ -3818,11 +3890,21 @@ body.edit-modal-open { overflow: hidden !important; }
             if (!checkConnectionOrAlert()) return;
             document.getElementById('settingsModal').style.display = 'flex';
             const percent = Number(appSettings?.stockValueDeductionPercent);
-            document.getElementById('settingsStockValuePercent').value = Number.isFinite(percent) ? percent : 15;
-            document.getElementById('settingsLowStockThreshold').value = getLowStockThreshold();
-            document.getElementById('settingsCustomerNote').value = String(appSettings?.customerNote || '');
+            const normalizedPercent = Number.isFinite(percent) ? percent : 15;
+            const threshold = getLowStockThreshold();
+            const note = String(appSettings?.customerNote || '');
+            const halkhataOn = appSettings?.halkhataEnabled !== false;
+            document.getElementById('settingsStockValuePercent').value = normalizedPercent;
+            document.getElementById('settingsLowStockThreshold').value = threshold;
+            document.getElementById('settingsCustomerNote').value = note;
+            document.getElementById('settingsHalkhataEnabled').checked = halkhataOn;
+            settingsFormBaseline = {
+                stockValueDeductionPercent: normalizedPercent,
+                lowStockThreshold: threshold,
+                customerNote: note.replace(/\r\n/g, '\n').trim(),
+                halkhataEnabled: halkhataOn
+            };
             updateSettingsNoteCounter();
-            document.getElementById('settingsHalkhataEnabled').checked = appSettings?.halkhataEnabled !== false;
             updateHalkhataSwitchLabel();
         }
 
@@ -3842,9 +3924,26 @@ body.edit-modal-open { overflow: hidden !important; }
             }
             const note = document.getElementById('settingsCustomerNote').value.replace(/\r\n/g, '\n').trim();
             const halkhataOn = document.getElementById('settingsHalkhataEnabled').checked;
-            const oldSettings = { ...appSettings };
-            appSettings = { ...appSettings, stockValueDeductionPercent: percent, lowStockThreshold: threshold, customerNote: note, halkhataEnabled: halkhataOn };
-            if (!(await syncToFirebase())) { appSettings = oldSettings; return; }
+            const form = { stockValueDeductionPercent: percent, lowStockThreshold: threshold, customerNote: note, halkhataEnabled: halkhataOn };
+            const changes = Object.fromEntries(Object.entries(form).filter(([key, value]) => value !== settingsFormBaseline?.[key]));
+            if (!Object.keys(changes).length) { closeModal('settingsModal'); return; }
+            const ref = db.collection('sales_system').doc('appData');
+            try {
+                const savedSettings = await db.runTransaction(async transaction => {
+                    const snap = await transaction.get(ref);
+                    if (!snap.exists) throw new Error('__APPDATA_MISSING__');
+                    const nextSettings = { ...getStoredAppSettings(snap.data()), ...changes };
+                    transaction.update(ref, { appSettings: nextSettings });
+                    return nextSettings;
+                });
+                appSettings = { ...DEFAULT_APP_SETTINGS, ...savedSettings };
+            } catch (error) {
+                console.error('Settings save failed:', error);
+                alert(error.message === '__APPDATA_MISSING__'
+                    ? 'Firebase-এ মূল ডাটা পাওয়া যায়নি। সেটিংস সংরক্ষণ করা যায়নি।'
+                    : 'সেটিংস সংরক্ষণ করা যায়নি। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।');
+                return;
+            }
             updateDashboardStats();
             try { if (typeof renderStocks === 'function') renderStocks(); } catch (e) {}
             try { applyHalkhataVisibility(); } catch (e) {}
@@ -4235,6 +4334,7 @@ body.edit-modal-open { overflow: hidden !important; }
                 if (minBtn) { minBtn.textContent = '—'; minBtn.title = 'মিনিমাইজ'; }
             }
             overlay.style.display = 'none';
+            if (id === 'backupRestorePreviewModal') clearBackupRestorePreview();
             clearEditModal(id);
             if (typeof stopCashExpensesListenerIfUnused === 'function') stopCashExpensesListenerIfUnused();
         }
@@ -5205,7 +5305,7 @@ body.edit-modal-open { overflow: hidden !important; }
         // ইনভয়েস তালিকা, মোট টাকার হিসাব এবং প্রিন্ট মেমো — সবজায়গায় এই একই
         // ফাংশন ব্যবহার হয়, যাতে কোথাও হিসাব ভিন্ন না হয়।
         function getItemLineAmounts(item) {
-            const cartonQty = parseFloat(item.cartonQty || 0) || 0;
+            const cartonQty = parseFloat(item.cartonQty ?? item.qty ?? 0) || 0;
             const pieceQty = parseFloat(item.pieceQty || 0) || 0;
             const cartonPrice = parseFloat(item.cartonPrice || item.price || 0) || 0;
             const prod = products.find(p => p.name === item.name);
@@ -5870,7 +5970,7 @@ body.edit-modal-open { overflow: hidden !important; }
             // পূর্বের বাকি ও সর্বমোট বাকি
             let dueHTML = '';
             if (retObj) {
-                const currentDueVal = Math.max(0, Number(recalculateRetailerDue(retObj) || 0));
+                const currentDueVal = Math.max(0, calculateRetailerDueRaw(retObj));
                 const previousDueVal = inv.invoiceType === 'Credit'
                     ? Math.max(0, currentDueVal - Math.round(Number(inv.totalAmount || 0) || 0))
                     : currentDueVal;
@@ -7403,6 +7503,7 @@ function renderStockMultiProductList() {
                         <td><b>${escapeHtml(route)}</b></td>
                         <td>${escapeHtml(code) || '<span style="color:#999;">নেই</span>'}</td>
                         <td style="text-align: center;">
+                            <button class="btn-action btn-view" onclick="openRouteChangePreview(${jsArg(route)})">নাম বদলের প্রিভিউ</button>
                             <button class="btn-action btn-edit" onclick="editRoute(${index})">✏️ এডিট</button>
                             <button class="btn-action btn-delete" onclick="deleteRoute(${index})">🗑️</button>
                         </td>
@@ -7466,6 +7567,53 @@ function renderStockMultiProductList() {
                     });
                 }
             });
+        }
+
+        function openRouteChangePreview(route) {
+            if (!checkConnectionOrAlert() || !routes.includes(route)) return;
+            const input = document.getElementById('routeChangePreviewName');
+            input.dataset.currentRoute = route;
+            input.value = route;
+            document.getElementById('identityChangePreviewTitle').textContent = 'রুটের নাম বদলের প্রিভিউ';
+            document.getElementById('routeChangePreviewFields').style.display = '';
+            document.getElementById('identityChangePreviewModal').style.display = 'flex';
+            renderRouteChangePreview();
+        }
+
+        function renderRouteChangePreview() {
+            const input = document.getElementById('routeChangePreviewName');
+            const result = document.getElementById('identityChangePreviewResult');
+            const oldRoute = input.dataset.currentRoute;
+            const proposed = input.value.trim();
+            if (!routes.includes(oldRoute)) {
+                result.textContent = 'রুটের তালিকা বদলেছে। প্রিভিউ আবার খুলুন।';
+                return;
+            }
+            if (!proposed) {
+                result.textContent = 'নতুন রুটের নাম লিখুন।';
+                return;
+            }
+            if (routes.some(route => route !== oldRoute && route.toLowerCase() === proposed.toLowerCase())) {
+                result.textContent = 'এই নামে আরেকটি রুট আছে।';
+                return;
+            }
+            if (!invoicesFirstLoadDone || !collectionsFirstLoadDone) {
+                result.textContent = 'ইনভয়েস ও কালেকশন লোড হলে প্রিভিউ আবার খুলুন।';
+                return;
+            }
+            const linkedRetailers = retailers.filter(retailer => retailer.route === oldRoute);
+            const retailerIds = new Set(linkedRetailers.map(retailer => retailer.id).filter(Boolean));
+            const onRoute = row => row.route === oldRoute || retailerIds.has(row.retailerId);
+            const saleRows = invoices.filter(onRoute).map(invoice =>
+                `${invoice.invoiceNo || invoice.id || '—'} · ${invoice.date || '—'} · সেভ করা রুট ${invoice.route || '—'}`);
+            const collectionLabel = row => `${row.date || '—'} · ${formatMoney(row.amount)}${row.id ? ' · ' + row.id : ''}`;
+            const collectionRows = retailerCollectionsLive.filter(onRoute).map(collectionLabel)
+                .concat(linkedRetailers.flatMap(retailer => (retailer.collections || []).map(collectionLabel)));
+            result.innerHTML = `
+                <p>বর্তমান রুট <b>${escapeHtml(oldRoute)}</b> · প্রস্তাবিত নাম <b>${escapeHtml(proposed)}</b></p>
+                ${renderPreviewEntries('এই রুটের রিটেইলার', linkedRetailers.map(retailer => `${displayTraderName(retailer.trader)} [${retailer.id || '—'}]`))}
+                ${renderPreviewEntries('রুট বা রিটেইলার আইডিতে মেলা ইনভয়েস', saleRows)}
+                ${renderPreviewEntries('রুট বা রিটেইলার আইডিতে মেলা কালেকশন', collectionRows)}`;
         }
 
         function deleteRoute(index) {
@@ -7588,44 +7736,13 @@ function renderStockMultiProductList() {
         // গ্রুপ করে, তারপর নাম অনুযায়ী) ঠিক সেই ক্রমেই কোড বসে, আর প্রোডাক্টও
         // অক্ষরানুক্রমিক (A-Z) ক্রমেই কোড পায়। যে রুটের কোড এখনো সেট করা
         // হয়নি, সেই রুটের রিটেইলাররা বাদ থেকে যাবে — আগে রুট কোড বসাতে হবে।
-        async function backfillAllCodes() {
-            if (!checkConnectionOrAlert()) return;
-            if (!confirm('পুরোনো সব রিটেইলার ও পণ্যকে ক্রমানুসারে কোড বসানো হবে (যাদের এখনো কোড নেই)। এগিয়ে যেতে চান?')) return;
-
-            let productsAssigned = 0;
-            const sortedProducts = products.slice().sort((a, b) => a.name.localeCompare(b.name));
-            let productSerial = 0;
-            products.forEach(p => {
-                if (p.code && p.code.startsWith('PRO')) {
-                    const num = parseInt(p.code.slice(3), 10);
-                    if (Number.isFinite(num) && num > productSerial) productSerial = num;
-                }
-            });
-            sortedProducts.forEach(p => {
-                if (!p.code) {
-                    productSerial++;
-                    p.code = 'PRO' + String(productSerial).padStart(2, '0');
-                    productsAssigned++;
-                }
-            });
-
-            let retailersAssigned = 0;
+        function getBackfillCodePlan() {
+            const productStart = Number(generateProductCode().slice(3));
+            const productCodes = products.filter(product => !product.code).sort((a, b) => a.name.localeCompare(b.name))
+                .map((product, index) => ({ product, code: 'PRO' + String(productStart + index).padStart(2, '0') }));
+            const retailerCodes = [];
             const missingRouteCodes = new Set();
-            const serialByRoute = {};
-            retailers.forEach(r => {
-                const prefix = routeCodes[r.route];
-                if (!prefix) return;
-                if (!(prefix in serialByRoute)) {
-                    let maxSerial = 0;
-                    retailers.forEach(r2 => {
-                        if (r2.code && r2.code.startsWith(prefix)) {
-                            const num = parseInt(r2.code.slice(prefix.length), 10);
-                            if (Number.isFinite(num) && num > maxSerial) maxSerial = num;
-                        }
-                    });
-                    serialByRoute[prefix] = maxSerial;
-                }
-            });
+            const nextSerialByPrefix = new Map();
             // রুট অনুযায়ী গ্রুপ করে, প্রতিটা রুটের ভেতরে নাম অনুযায়ী সাজিয়ে —
             // ঠিক তালিকায় যেভাবে দেখা যায় সেই ক্রমেই কোড বসানো হচ্ছে
             const sortedRetailers = retailers.slice().sort((a, b) => {
@@ -7633,14 +7750,52 @@ function renderStockMultiProductList() {
                 if (routeIdxA !== routeIdxB) return routeIdxA - routeIdxB;
                 return displayTraderName(a.trader).localeCompare(displayTraderName(b.trader));
             });
-            sortedRetailers.forEach(r => {
-                if (r.code) return;
-                const prefix = routeCodes[r.route];
-                if (!prefix) { missingRouteCodes.add(r.route); return; }
-                serialByRoute[prefix] = (serialByRoute[prefix] || 0) + 1;
-                r.code = prefix + String(serialByRoute[prefix]).padStart(2, '0');
-                retailersAssigned++;
+            sortedRetailers.forEach(retailer => {
+                if (retailer.code) return;
+                const prefix = routeCodes[retailer.route];
+                if (!prefix) { missingRouteCodes.add(retailer.route); return; }
+                const serial = nextSerialByPrefix.get(prefix) ?? Number(generateRetailerCode(retailer.route).slice(prefix.length));
+                nextSerialByPrefix.set(prefix, serial + 1);
+                retailerCodes.push({ retailer, code: prefix + String(serial).padStart(2, '0') });
             });
+            return { productCodes, retailerCodes, missingRouteCodes };
+        }
+
+        function openBackfillCodePreview() {
+            if (!checkConnectionOrAlert()) return;
+            document.getElementById('identityChangePreviewTitle').textContent = 'পুরোনো কোডের প্রিভিউ';
+            document.getElementById('routeChangePreviewFields').style.display = 'none';
+            document.getElementById('identityChangePreviewModal').style.display = 'flex';
+            const { productCodes, retailerCodes, missingRouteCodes } = getBackfillCodePlan();
+            const stockCounts = new Map();
+            stocks.forEach(stock => stockCounts.set(stock.productName, (stockCounts.get(stock.productName) || 0) + 1));
+            const salesCounts = new Map();
+            invoices.forEach(invoice => {
+                const names = new Set((Array.isArray(invoice.items) ? invoice.items : []).map(item => item?.name));
+                names.forEach(name => salesCounts.set(name, (salesCounts.get(name) || 0) + 1));
+            });
+            const rows = productCodes.map(({ product, code }) => `
+                <tr><td>${escapeHtml(product.name)}</td><td>${escapeHtml(code)}</td>
+                <td>${toBanglaNumber(stockCounts.get(product.name) || 0)}</td>
+                <td>${invoicesFirstLoadDone ? toBanglaNumber(salesCounts.get(product.name) || 0) : 'লোড হচ্ছে'}</td></tr>`).join('');
+            document.getElementById('identityChangePreviewResult').innerHTML = `
+                <h4>প্রথম কোড পাবে ${toBanglaNumber(productCodes.length)}টি পণ্য</h4>
+                ${productCodes.length ? `<table class="data-table" id="productCodePreviewTable">
+                    <thead><tr><th>পণ্য</th><th>প্রস্তাবিত কোড</th><th>মেলা স্টক রেকর্ড</th><th>পণ্য থাকা ইনভয়েস</th></tr></thead>
+                    <tbody>${rows}</tbody></table>` : ''}
+                ${renderPreviewEntries('রিটেইলারের প্রস্তাবিত কোড', retailerCodes.map(({ retailer, code }) =>
+                    `${displayTraderName(retailer.trader)} [${retailer.id || '—'}] · ${retailer.route || '—'} · ${code}`))}
+                ${missingRouteCodes.size ? renderPreviewEntries('কোড সেট করা দরকার', [...missingRouteCodes].map(route => route || 'রুট বাছা হয়নি')) : ''}`;
+        }
+
+        async function backfillAllCodes() {
+            if (!checkConnectionOrAlert()) return;
+            if (!confirm('পুরোনো সব রিটেইলার ও পণ্যকে ক্রমানুসারে কোড বসানো হবে (যাদের এখনো কোড নেই)। এগিয়ে যেতে চান?')) return;
+
+            const { productCodes, retailerCodes, missingRouteCodes } = getBackfillCodePlan();
+            productCodes.forEach(({ product, code }) => { product.code = code; });
+            retailerCodes.forEach(({ retailer, code }) => { retailer.code = code; });
+            const productsAssigned = productCodes.length, retailersAssigned = retailerCodes.length;
 
             if (productsAssigned > 0 || retailersAssigned > 0) {
                 if (!(await syncToFirebase())) return;
@@ -8350,7 +8505,7 @@ function renderStockMultiProductList() {
             container.innerHTML = groups.map((indices, gIdx) => {
                 const rows = indices.map(idx => {
                     const r = retailers[idx];
-                    const due = Math.round(Number(recalculateRetailerDue(r) || 0));
+                    const due = Math.max(0, calculateRetailerDueRaw(r));
                     const invCount = getInvoicesForRetailer(r).length;
                     return `<tr>
                         <td style="text-align:center;"><input type="radio" name="dupGroup_${gIdx}" value="${idx}" ${indices.indexOf(idx) === 0 ? 'checked' : ''}></td>
@@ -8370,9 +8525,84 @@ function renderStockMultiProductList() {
                             <thead><tr><th style="width:40px;">রাখবেন</th><th>রুট</th><th>ট্রেডার্স</th><th>নাম</th><th>ঠিকানা</th><th>মোবাইল</th><th>বাকি</th><th>ইনভয়েস</th></tr></thead>
                             <tbody>${rows}</tbody>
                         </table>
-                        <button class="btn-submit" style="width:auto; margin-top:10px; background:#c0392b;" onclick="mergeDuplicateRetailerGroup(${gIdx}, [${indices.join(',')}])">এই গ্রুপ মার্জ করুন</button>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+                            <button class="btn-submit" style="width:auto;" onclick="showDuplicateRetailerPreview(${gIdx}, [${indices.join(',')}])">মার্জ প্রিভিউ দেখুন</button>
+                            <button class="btn-submit" style="width:auto;background:#c0392b;" onclick="mergeDuplicateRetailerGroup(${gIdx}, [${indices.join(',')}])">এই গ্রুপ মার্জ করুন</button>
+                        </div>
+                        <div id="duplicateRetailerPreview-${gIdx}" aria-live="polite"></div>
                     </div>`;
             }).join('');
+        }
+
+        function renderPreviewEntries(label, entries) {
+            const contents = entries.length
+                ? '<ul>' + entries.map(entry => '<li>' + escapeHtml(entry) + '</li>').join('') + '</ul>'
+                : '<p>কোনো রেকর্ড পাওয়া যায়নি।</p>';
+            return `<details style="margin-top:6px;overflow-wrap:anywhere;">
+                <summary>${escapeHtml(label)} (${toBanglaNumber(entries.length)}টি)</summary>${contents}</details>`;
+        }
+
+        async function showDuplicateRetailerPreview(groupIndex, indices) {
+            const container = document.getElementById('duplicateRetailerPreview-' + groupIndex);
+            const selected = document.querySelector(`input[name="dupGroup_${groupIndex}"]:checked`);
+            if (!container || !selected || !checkConnectionOrAlert()) return;
+            if (!invoicesFirstLoadDone || !collectionsFirstLoadDone) {
+                container.textContent = 'ইনভয়েস ও কালেকশন লোড হলে প্রিভিউ আবার খুলুন।';
+                return;
+            }
+            const keep = retailers[Number(selected.value)];
+            const group = indices.map(index => retailers[index]).filter(Boolean);
+            if (!keep || !group.includes(keep) || group.length < 2) return;
+
+            const reportingRows = withLedgerIndex(() => group.map(retailer => {
+                const sales = getInvoicesForRetailer(retailer).filter(invoice => !invoice.isWalkIn);
+                const collections = (retailer.collections || []).concat(getRetailerCollectionsV2(retailer));
+                const savedOpening = retailer.openingDue;
+                const openingHistory = (Array.isArray(retailer.openingDueHistory) ? retailer.openingDueHistory : []).filter(Boolean).map(entry =>
+                    `${entry.date || '—'} · ${formatMoney(entry.amount)}${entry.replacedOn ? ' · সংশোধন ' + entry.replacedOn : ''}`);
+                return {
+                    retailer, due: calculateRetailerDueRaw(retailer), savedOpening, openingHistory,
+                    invoices: sales.map(invoice => `${invoice.invoiceNo || invoice.id || '—'} · ${invoice.date || '—'} · ${formatMoney(invoice.totalAmount)}`),
+                    collections: collections.map(collection => `${collection.date || '—'} · ${formatMoney(collection.amount)}${collection.id ? ' · ' + collection.id : ''}`)
+                };
+            }));
+
+            const render = (halkhataDocs, loadingMessage) => {
+                container.innerHTML = `<h4>মার্জ প্রিভিউ</h4><p>রাখার জন্য বাছা হয়েছে ${escapeHtml(displayTraderName(keep.trader))} [${escapeHtml(keep.id || '—')}]।</p>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;">
+                    ${reportingRows.map(({ retailer, due, savedOpening, openingHistory, invoices, collections }) => {
+                        const dates = halkhataDocs.filter(doc => doc.retailerId === retailer.id);
+                        const halkhataEntries = dates.flatMap(doc => [
+                            ...(Array.isArray(doc.dates) ? doc.dates : []).map(date => 'জমা তারিখ ' + date),
+                            ...(Array.isArray(doc.history) ? doc.history : [])
+                                .filter(entry => Array.isArray(entry?.dates)).map(entry => 'আগের তারিখ ' + entry.dates.join(', '))
+                        ]);
+                        return `<section style="border:1px solid #ddd;border-radius:6px;padding:10px;overflow-wrap:anywhere;">
+                            <h5>${escapeHtml(displayTraderName(retailer.trader))} [${escapeHtml(retailer.id || '—')}]</h5>
+                            <p>বাকি ${formatMoney(due)}</p>
+                            <p>আগের বাকি ${savedOpening ? `${formatMoney(savedOpening.amount)} · ${escapeHtml(savedOpening.date || '—')}` : '—'}</p>
+                            ${renderPreviewEntries('আগের বাকির ইতিহাস', openingHistory)}
+                            ${renderPreviewEntries('ইনভয়েস', invoices)}
+                            ${renderPreviewEntries('কালেকশন', collections)}
+                            ${loadingMessage ? `<p>${loadingMessage}</p>` : renderPreviewEntries('হালখাতার তারিখ ও ইতিহাস', halkhataEntries)}
+                        </section>`;
+                    }).join('')}</div>`;
+            };
+            const request = String((Number(container.dataset.previewRequest) || 0) + 1);
+            container.dataset.previewRequest = request;
+            render([], 'হালখাতার তথ্য পড়া হচ্ছে…');
+            const ids = [...new Set(group.map(retailer => retailer.id).filter(Boolean))];
+            try {
+                const reads = [];
+                for (let start = 0; start < ids.length; start += 10) {
+                    reads.push(db.collection('halkhata_dates').where('retailerId', 'in', ids.slice(start, start + 10)).get({ source: 'server' }));
+                }
+                const docs = (await Promise.all(reads)).flatMap(snapshot => snapshot.docs.map(doc => doc.data()));
+                if (container.isConnected && container.dataset.previewRequest === request) render(docs, '');
+            } catch (error) {
+                console.error('Duplicate retailer preview could not read Halkhata:', error);
+                if (container.isConnected && container.dataset.previewRequest === request) render([], 'হালখাতার তথ্য পড়া যায়নি। প্রিভিউ আবার খুলুন।');
+            }
         }
 
         async function mergeDuplicateRetailerGroup(gIdx, indices) {
@@ -8469,28 +8699,33 @@ function renderStockMultiProductList() {
             }
         }
 
-        // যেসব ইনভয়েসের "রিটেইলার" (ট্রেডার্স) এখন আর কোনো বিদ্যমান
-        // রিটেইলারের সাথে মেলে না (রিটেইলার মুছে ফেলা হয়েছে, বা ভুলভাবে
-        // মার্জ হয়েছে) — সেগুলোকে "এতিম" ইনভয়েস বলা হচ্ছে। এগুলো সাধারণ
-        // তালিকায়/লেজারে দেখা যায় না কিন্তু রিপোর্টে দেখা যায়।
-        // [সংশোধন] আগে এই ফাংশনটি শুধু নাম-টেক্সট (inv.retailer) মিলিয়ে
-        // "এতিম" ধরত — retailerId থাকলেও সেটা একেবারেই দেখা হতো না। এতে
-        // ঝুঁকি ছিল: retailerId ঠিক থাকা সত্ত্বেও (কোনো কারণে) নামের টেক্সট
-        // সাময়িকভাবে না মিললে ভুলভাবে "এতিম" দেখাতে পারত। এখন থেকে যে
-        // ইনভয়েসে retailerId আছে, সেটার এতিম-status সম্পূর্ণভাবে নির্ভর করবে
-        // সেই ID বর্তমান রিটেইলার তালিকায় আছে কি না তার উপর (নামের সাথে মিল
-        // না থাকলেও retailerId ঠিক থাকলে সেটা এতিম নয়) — retailerId না থাকা
-        // পুরনো/লিগ্যাসি ইনভয়েসের ক্ষেত্রেই শুধু আগের মতো নাম মিলিয়ে দেখা হবে।
-        function findOrphanInvoices() {
-            const validIds = new Set(retailers.map(r => r.id).filter(Boolean));
-            const validTraders = new Set(retailers.map(r => r.trader));
-            // ওয়াক-ইন (তালিকায় নেই) ইনভয়েসগুলো ইচ্ছাকৃতভাবেই কোনো
-            // রিটেইলারের সাথে যুক্ত না — এগুলো "এতিম" ধরা হবে না।
-            return (invoices || []).filter(inv => {
-                if (inv.isWalkIn) return false;
-                if (inv.retailerId) return !validIds.has(inv.retailerId);
-                return !validTraders.has(inv.retailer);
-            });
+        function reviewInvoiceRetailers() {
+            const knownIds = new Set(retailers.map(retailer => retailer.id));
+            const byTrader = new Map();
+            for (const retailer of retailers) {
+                if (!byTrader.has(retailer.trader)) byTrader.set(retailer.trader, []);
+                byTrader.get(retailer.trader).push(retailer);
+            }
+            const unmatched = [], walkIns = [];
+            for (const invoice of invoices) {
+                if (invoice.isWalkIn) {
+                    walkIns.push(invoice);
+                    continue;
+                }
+                if (invoice.retailerId) {
+                    if (!knownIds.has(invoice.retailerId)) unmatched.push({ invoice, reason: 'সেভ করা আইডি মেলেনি', canRelink: true });
+                    continue;
+                }
+                const sameTrader = byTrader.get(invoice.retailer) || [];
+                const matches = sameTrader.filter(retailer => !invoice.route || retailer.route === invoice.route);
+                if (matches.length > 1) unmatched.push({ invoice, reason: 'একই নামে একাধিক রিটেইলার' });
+                else if (!matches.length) unmatched.push({
+                    invoice,
+                    reason: sameTrader.length ? 'ট্রেডার্স মিলেছে, রুট মেলেনি' : 'রিটেইলারের নাম মেলেনি',
+                    canRelink: !sameTrader.length
+                });
+            }
+            return { unmatched, walkIns };
         }
 
         // ========== ডাটা ব্যবহার মাপা (শুধু দেখার জন্য) ==========
@@ -8595,6 +8830,59 @@ function renderStockMultiProductList() {
             }
         }
 
+        function findLegacyDueReviewRows(savedRetailers) {
+            return withLedgerIndex(() => savedRetailers.filter(retailer => {
+                const due = Number(retailer?.currentDue);
+                if (!Number.isFinite(due) || due <= 0) return false;
+                if (retailer.openingDue || retailer.openingDueHistory?.length || retailer.collections?.length) return false;
+                const ledgerRetailer = retailer.id
+                    ? retailer
+                    : resolveRetailerByStableIdOrUniqueLegacy('', retailer.route, retailer.trader) || retailer;
+                return !getInvoicesForRetailer(ledgerRetailer).some(invoice => invoice.invoiceType === 'Credit') &&
+                    !getRetailerCollectionsV2(ledgerRetailer).length;
+            }));
+        }
+
+        async function openLegacyDueReview() {
+            if (!checkConnectionOrAlert()) return;
+            const result = document.getElementById('legacyDueReviewResult');
+            document.getElementById('legacyDueReviewModal').style.display = 'flex';
+            if (!invoicesFirstLoadDone || !collectionsFirstLoadDone) {
+                result.textContent = 'ইনভয়েস ও কালেকশন লোড হলে রিপোর্টটি আবার খুলুন।';
+                return;
+            }
+            result.textContent = 'সার্ভারে সংরক্ষিত বাকি পড়া হচ্ছে…';
+            try {
+                const snapshot = await db.collection('sales_system').doc('appData').get({ source: 'server' });
+                const savedRetailers = snapshot.exists ? snapshot.data().retailers : null;
+                if (!Array.isArray(savedRetailers)) {
+                    result.textContent = 'সার্ভারে সংরক্ষিত রিটেইলারের তালিকা পাওয়া যায়নি।';
+                    return;
+                }
+                const rows = findLegacyDueReviewRows(savedRetailers);
+                if (!rows.length) {
+                    result.textContent = 'শুধু পুরোনো বাকি পাওয়া গেছে এমন কোনো রিটেইলার নেই।';
+                    return;
+                }
+                result.innerHTML = `
+                    <p>লোড হওয়া লেজারে মিল পাওয়া যায়নি এমন সংরক্ষিত বাকির তালিকা। মোট ${rows.length} জন রিটেইলার।</p>
+                    <div style="overflow:auto;">
+                        <table class="data-table">
+                            <thead><tr><th>রুট</th><th>ট্রেডার্স</th><th>রিটেইলার আইডি</th><th>সংরক্ষিত বাকি</th></tr></thead>
+                            <tbody>${rows.map(retailer => `<tr>
+                                <td>${escapeHtml(retailer.route || '—')}</td>
+                                <td>${escapeHtml(displayTraderName(retailer.trader) || retailer.name || '—')}</td>
+                                <td>${escapeHtml(retailer.id ?? '—')}</td>
+                                <td>${Number(retailer.currentDue).toLocaleString('en-US')} ৳</td>
+                            </tr>`).join('')}</tbody>
+                        </table>
+                    </div>`;
+            } catch (error) {
+                console.error('Legacy due review read failed:', error);
+                result.textContent = 'সার্ভার থেকে পুরোনো বাকি পড়া যায়নি। রিপোর্টটি আবার খুলুন।';
+            }
+        }
+
         function openDataUsageMeter() {
             document.getElementById('dataUsageModal').style.display = 'flex';
             renderDataUsage();
@@ -8629,35 +8917,40 @@ function renderStockMultiProductList() {
         }
 
         function renderOrphanInvoices() {
-            const orphans = findOrphanInvoices();
             const container = document.getElementById('orphanInvoiceResult');
-            if (orphans.length === 0) {
-                container.innerHTML = '<div style="padding:20px;text-align:center;color:#17643a;font-weight:bold;">কোনো এতিম ইনভয়েস পাওয়া যায়নি — সবকিছু ঠিক আছে।</div>';
+            if (!invoicesFirstLoadDone) {
+                container.textContent = 'ইনভয়েস লোড হলে যাচাইয়ের জন্য মেনুটি আবার খুলুন।';
                 return;
             }
-            const rows = orphans.map(inv => `
-                <tr>
-                    <td>${escapeHtml(inv.invoiceNo || '')}</td>
-                    <td>${escapeHtml(inv.date || '')}</td>
-                    <td>${escapeHtml(inv.retailer || '')} <span style="color:#c0392b; font-size:11px;">(নেই)</span></td>
-                    <td style="text-align:right;">${Number(inv.totalAmount || 0).toLocaleString('en-US')} ৳</td>
-                    <td>
-                        <select id="relinkSelect_${escapeHtml(inv.id)}" style="width:100%; max-width:260px;">${buildOrphanRelinkOptionsHtml(inv)}</select>
-                    </td>
-                    <td style="text-align:center; white-space:nowrap;">
-                        <button class="btn-action" style="background:#1f6a3a; color:#fff;" onclick="relinkOrphanInvoice(${jsArg(inv.id)}, document.getElementById(${jsArg('relinkSelect_' + inv.id)}).value)">যুক্ত করুন</button>
-                        <button class="btn-action btn-delete" onclick="deleteOrphanInvoice(${jsArg(inv.id)})">মুছুন</button>
-                    </td>
-                </tr>`).join('');
+            const { unmatched, walkIns } = reviewInvoiceRetailers();
+            const invoiceCells = inv => `
+                <td>${escapeHtml(inv.invoiceNo || inv.id || '—')}</td>
+                <td>${escapeHtml(inv.date || '—')}</td>
+                <td>${escapeHtml(inv.isWalkIn ? (inv.buyerName || inv.retailer || '—') : (inv.retailer || '—'))}</td>
+                <td>${escapeHtml(inv.route || '—')}</td>
+                <td style="text-align:right;">${formatMoney(inv.totalAmount)}</td>`;
+            const rows = unmatched.map(({ invoice: inv, reason, canRelink }) => `<tr>
+                ${invoiceCells(inv)}
+                <td>${escapeHtml(reason)}${inv.retailerId ? `<br><small>${escapeHtml(inv.retailerId)}</small>` : ''}</td>
+                <td>${canRelink && inv.id && archivedInvoicesById.get(inv.id)?.documentId !== '' ? `
+                    <select id="relinkSelect_${escapeHtml(inv.id)}" aria-label="রিটেইলার বাছুন" style="width:100%;max-width:250px;">
+                        ${buildOrphanRelinkOptionsHtml(inv)}
+                    </select>
+                    <button class="btn-action" style="background:#1f6a3a;color:#fff;" onclick="relinkOrphanInvoice(${jsArg(inv.id)}, document.getElementById(${jsArg('relinkSelect_' + inv.id)}).value)">যুক্ত করুন</button>` : '—'}</td>
+            </tr>`).join('');
+            const headings = '<th>ইনভয়েস</th><th>তারিখ</th><th>নাম</th><th>রুট</th><th>টাকা</th>';
             container.innerHTML = `
-                <div style="margin-bottom:10px; font-weight:bold;">মোট ${orphans.length}টি এতিম ইনভয়েস পাওয়া গেছে।</div>
-                <table class="data-table" style="table-layout:fixed; width:100%;">
-                    <colgroup>
-                        <col style="width:100px;"><col style="width:100px;"><col style="width:170px;"><col style="width:110px;"><col><col style="width:190px;">
-                    </colgroup>
-                    <thead><tr><th>ইনভয়েস নং</th><th>তারিখ</th><th>রিটেইলার (যেটা আর নেই)</th><th>টাকা</th><th>সঠিক রিটেইলার বাছুন</th><th>অ্যাকশন</th></tr></thead>
-                    <tbody>${rows}</tbody>
-                </table>`;
+                <h4>যাচাই দরকার (${toBanglaNumber(unmatched.length)}টি)</h4>
+                ${unmatched.length ? `<div style="overflow-x:auto;"><table class="data-table" id="unmatchedInvoiceTable">
+                    <thead><tr>${headings}<th>মিল না হওয়ার কারণ</th><th>রিটেইলারের সাথে যুক্ত করুন</th></tr></thead>
+                    <tbody>${rows}</tbody></table></div>` : '<p>যাচাই করার মতো কোনো ইনভয়েস নেই।</p>'}
+                <details style="margin-top:12px;">
+                    <summary>ওয়াক-ইন ইনভয়েস (${toBanglaNumber(walkIns.length)}টি)</summary>
+                    ${walkIns.length ? `<div style="overflow-x:auto;"><table class="data-table" id="walkInInvoiceTable">
+                        <thead><tr>${headings}</tr></thead>
+                        <tbody>${walkIns.map(inv => '<tr>' + invoiceCells(inv) + '</tr>').join('')}</tbody>
+                    </table></div>` : ''}
+                </details>`;
         }
 
         // [নতুন] এতিম ইনভয়েসকে মুছে না ফেলে বর্তমান কোনো রিটেইলারের সাথে
@@ -8730,7 +9023,7 @@ function renderStockMultiProductList() {
 
         async function deleteAllOrphanInvoices() {
             return blockPermanentDelete('ইনভয়েস');
-            const orphans = findOrphanInvoices();
+            const orphans = reviewInvoiceRetailers().unmatched.map(row => row.invoice);
             if (orphans.length === 0) return;
             if (!confirm(`${orphans.length}টি এতিম ইনভয়েসই স্থায়ীভাবে মুছে ফেলতে চান? এটা ফিরিয়ে আনা যাবে না।`)) return;
             if (!checkConnectionOrAlert()) return;
@@ -9780,8 +10073,6 @@ function renderStockMultiProductList() {
                         if (routeIdxA !== routeIdxB) return routeIdxA - routeIdxB;
                         return displayTraderName(a.trader).localeCompare(displayTraderName(b.trader));
                     }).forEach(r => rows.push([r.id || '', r.route || '', r.trader || '', r.name || '', r.address || '', r.mobile || '', r.code || '']));
-                } else {
-                    rows.push(['', 'ধুনট', 'মেসার্স মা বীজ ভান্ডার', 'আবু তাহের বাবু', 'ধুনট বাজার', '01712345678', '']);
                 }
                 // যে রুটগুলোতে এখনো একজনও রিটেইলার যোগ করা নেই, সেগুলো ওপরের
                 // তালিকায় একেবারেই দেখা যায় না (কারণ ওই লিস্টটা বর্তমান
@@ -9812,284 +10103,351 @@ function renderStockMultiProductList() {
         }
 
 
-        // ব্যাকআপ JSON ফাইল থেকে ডাটা রিস্টোর করা — এটা কখনো বর্তমান কোনো
-        // ডাটা মুছে/ওভাররাইট করে না এবং কোনোভাবেই ডাবল/ডুপ্লিকেট তৈরি করে না।
-        // প্রতিটা routes/products/stocks/retailers এন্ট্রি তার নিজের পরিচয়
-        // (নাম/কোড/আইডি -- ঠিক checkNoCoreDeletion-এ ব্যবহৃত identityOfRecord
-        // ফাংশনের একই নিয়মে) দিয়ে মেলানো হয়, আর invoices/retailer_collections
-        // মেলানো হয় তাদের নিজস্ব ডকুমেন্ট আইডি দিয়ে। বর্তমানে যা আছে সেটাই
-        // থাকে অক্ষত -- ব্যাকআপ থেকে শুধু যেটা এখন মিসিং (হারিয়ে গেছে) সেটাই
-        // যুক্ত করা হয়। ফলে দুইবার রিস্টোর করলেও কিছু ডাবল হয় না (দ্বিতীয়বার
-        // সবকিছু already-present পাওয়া যাবে, তাই কিছুই আবার যুক্ত হবে না)।
-        async function restoreFromBackupJSON(file) {
-            const inputEl = document.getElementById('restoreBackupInput');
-            if (!file) return;
-            if (inputEl) inputEl.value = '';
-            if (!checkConnectionOrAlert()) return;
-            // অ্যাপ খোলার সময় শুধু পেন্ডিং পড়া হয়, তাই এখানে পুরো অনলাইন অর্ডার/কালেকশন একবার লোড করে নেওয়া হয়
-            if (!onlineOrdersFirstLoadDone) await loadOnlineOrdersOnce();
-            if (!onlineCollectionsFirstLoadDone) await loadOnlineCollectionsOnce();
-            if (!(initialDataLoaded && serverDataWasLoaded && lastServerCoreHash && invoicesFirstLoadDone && collectionsFirstLoadDone && onlineOrdersFirstLoadDone && onlineCollectionsFirstLoadDone)) {
-                alert('রিস্টোর করার আগে Firebase-এর মূল ডাটা, সব ইনভয়েস, কালেকশন, অনলাইন অর্ডার ও অনলাইন কালেকশন সম্পূর্ণ লোড হওয়া পর্যন্ত অপেক্ষা করুন।');
-                return;
-            }
+        const restoreCoreSections = [
+            ['routes', 'রুট', 'route'],
+            ['products', 'পণ্য', 'product'],
+            ['stocks', 'স্টক', 'stock'],
+            ['retailers', 'রিটেইলার', 'retailer'],
+            ['stockLogs', 'স্টক ইতিহাস', 'stockLog']
+        ];
+        const restoreDocumentSections = [
+            ['invoices', 'ইনভয়েস', 'sales_invoices'],
+            ['retailerCollections', 'কালেকশন', 'retailer_collections'],
+            ['onlineOrders', 'অনলাইন অর্ডার', 'online_orders'],
+            ['onlineCollections', 'অনলাইন কালেকশন', 'online_collections'],
+            ['cashExpenses', 'ক্যাশ ফ্লো', 'cash_expenses'],
+            ['invoiceCounter', 'ইনভয়েস কাউন্টার', 'sales_system']
+        ];
+        let backupRestoreGeneration = 0;
+        let backupRestorePlan = null;
 
-            let backup;
-            try {
-                const text = await file.text();
-                backup = JSON.parse(text);
-            } catch (e) {
-                alert('ফাইলটি পড়া যায়নি — এটা সঠিক ব্যাকআপ JSON ফাইল কিনা যাচাই করুন।');
-                return;
-            }
-            if (!backup || typeof backup !== 'object') {
-                alert('ফাইলের ভেতরের ডাটা চেনা যায়নি।');
-                return;
-            }
+        function clearBackupRestorePreview() {
+            backupRestoreGeneration++;
+            backupRestorePlan = null;
+            document.getElementById('backupRestorePreviewStatus').textContent = '';
+            document.getElementById('backupRestorePreviewResult').replaceChildren();
+            document.getElementById('applyBackupRestoreButton').disabled = true;
+        }
 
-            if (!confirm('⚠️ ব্যাকআপ থেকে রিস্টোর করবেন?\n\nএই রিস্টোর শুধু বর্তমানে যা মিসিং (হারিয়ে গেছে) তা ব্যাকআপ থেকে ফিরিয়ে দেবে।\nবর্তমান কোনো ডাটা মুছবে না, ওভাররাইট হবে না, এবং ডাবলও হবে না — প্রতিটা রুট/পণ্য/রিটেইলার/ইনভয়েস/কালেকশন/ক্যাশ ফ্লো এন্ট্রি তার নিজস্ব পরিচয় (আইডি/কোড) দিয়ে মেলানো হয়, একই জিনিস দুইবার যুক্ত হয় না।\n\nচালিয়ে যেতে চান?')) return;
+        function isRestoreMap(value) {
+            return value !== null && typeof value === 'object' && !Array.isArray(value);
+        }
 
-            let addedRoutes = 0, addedRouteCodes = 0, addedProducts = 0, addedStocks = 0, addedRetailers = 0;
+        function isRestoreField(key) {
+            return Boolean(key.trim()) && !['__proto__', 'prototype', 'constructor'].includes(key);
+        }
 
-            if (Array.isArray(backup.routes)) {
-                const existing = new Set(routes.map(r => identityOfRecord(r, 'route')));
-                backup.routes.forEach(r => {
-                    const id = identityOfRecord(r, 'route');
-                    if (id && !existing.has(id)) { routes.push(r); existing.add(id); addedRoutes++; }
-                });
-            }
-            if (backup.routeCodes && typeof backup.routeCodes === 'object') {
-                Object.keys(backup.routeCodes).forEach(k => {
-                    if (!routeCodes[k]) { routeCodes[k] = backup.routeCodes[k]; addedRouteCodes++; }
-                });
-            }
-            if (Array.isArray(backup.products)) {
-                const existing = new Set(products.map(p => identityOfRecord(p, 'product')));
-                backup.products.forEach(p => {
-                    const id = identityOfRecord(p, 'product');
-                    if (id && !existing.has(id)) { products.push(p); existing.add(id); addedProducts++; }
-                });
-            }
-            if (Array.isArray(backup.stocks)) {
-                const existing = new Set(stocks.map(s => identityOfRecord(s, 'stock')));
-                backup.stocks.forEach(s => {
-                    const id = identityOfRecord(s, 'stock');
-                    if (id && !existing.has(id)) { stocks.push(s); existing.add(id); addedStocks++; }
-                });
-            }
-            if (Array.isArray(backup.retailers)) {
-                const existing = new Set(retailers.map(r => identityOfRecord(r, 'retailer')));
-                backup.retailers.forEach(r => {
-                    const id = identityOfRecord(r, 'retailer');
-                    if (id && !existing.has(id)) { retailers.push(r); existing.add(id); addedRetailers++; }
-                });
-            }
-
-            // [নতুন] স্টক যোগের ইতিহাস (stockLogs) — ব্যাকআপে আগে থেকেই ছিল কিন্তু
-            // রিস্টোরে ফেরত আসত না। এখন আইডি দিয়ে মিলিয়ে শুধু মিসিংগুলো যোগ হয়;
-            // বর্তমান কোনো এন্ট্রি বদলায় না, স্টকের পরিমাণেও হাত পড়ে না।
-            let addedStockLogs = 0;
-            if (Array.isArray(backup.stockLogs)) {
-                const existing = new Set(stockLogs.map(l => identityOfRecord(l, 'stockLog')));
-                backup.stockLogs.forEach(l => {
-                    const id = identityOfRecord(l, 'stockLog');
-                    if (id && !existing.has(id)) { stockLogs.push(l); existing.add(id); addedStockLogs++; }
-                });
-            }
-
-            const coreChanged = addedRoutes || addedRouteCodes || addedProducts || addedStocks || addedRetailers || addedStockLogs;
-            if (coreChanged) {
-                const saved = await syncToFirebase();
-                if (!saved) {
-                    alert('মূল ডাটা (রুট/পণ্য/স্টক/রিটেইলার) Firebase-এ সংরক্ষণ করা যায়নি। ইনভয়েস/কালেকশন রিস্টোর করা হয়নি। আবার চেষ্টা করুন।');
+        function compareBackupRecords(label, entries, getId, existingIds) {
+            const matched = [], additions = [], skipped = [], seen = new Set();
+            entries.forEach((value, index) => {
+                const id = getId(value);
+                if (!id || seen.has(id)) {
+                    skipped.push(id ? id + ' (একই আইডি পুনরায় আছে)' : 'সারি ' + toBanglaNumber(index + 1) + ' (পরিচয় পাওয়া যায়নি)');
                     return;
                 }
+                seen.add(id);
+                if (existingIds.has(id)) matched.push(id);
+                else additions.push({ id, value });
+            });
+            return { label, count: entries.length, matched, additions, skipped };
+        }
+
+        function validateRestoreBackup(backup) {
+            if (!isRestoreMap(backup)) return false;
+            const lists = [...restoreCoreSections, ...restoreDocumentSections.slice(0, -1)].map(([key]) => key);
+            const maps = ['routeCodes', 'invoiceCounter', 'appSettings'];
+            return [...lists, ...maps].some(key => Object.hasOwn(backup, key))
+                && lists.every(key => backup[key] == null || Array.isArray(backup[key]))
+                && maps.every(key => backup[key] == null || isRestoreMap(backup[key]));
+        }
+
+        function backupRestoreDataReady() {
+            return navigator.onLine && isConnectedToDB && initialDataLoaded && serverDataWasLoaded
+                && lastServerCoreHash && invoicesFirstLoadDone && collectionsFirstLoadDone;
+        }
+
+        async function prepareBackupRestore(backup) {
+            // অ্যাপে আগেই পড়া মূল ডাটা, ইনভয়েস ও কালেকশনের আইডি আবার পড়তে হয় না।
+            const existingIds = new Map(await Promise.all(restoreDocumentSections.slice(2).map(async ([key, , collection]) => {
+                if (key === 'invoiceCounter') {
+                    if (!backup.invoiceCounter) return [key, new Set()];
+                    const snap = await db.collection(collection).doc(key).get({ source: 'server' });
+                    return [key, new Set(snap.exists ? [key] : [])];
+                }
+                if (!backup[key]?.length) return [key, new Set()];
+                const snap = await db.collection(collection).get({ source: 'server' });
+                return [key, new Set(snap.docs.flatMap(doc => [doc.id, getInvoiceDocumentId(doc.data()?.id)]))];
+            })));
+            if (!backupRestoreDataReady()) throw new Error('__RESTORE_DATA_NOT_READY__');
+            existingIds.set('invoices', new Set([
+                ...invoices.map(inv => getInvoiceDocumentId(inv.id)),
+                ...invoiceDocuments.map(doc => getInvoiceDocumentId(doc.data.id))
+            ]));
+            existingIds.set('retailerCollections', new Set([
+                ...retailerCollectionDocumentIds,
+                ...retailerCollectionsLive.map(item => getInvoiceDocumentId(item.id))
+            ]));
+
+            const currentCore = { routes, products, stocks, retailers, stockLogs };
+            const sections = new Map();
+            for (const [key, label, kind] of restoreCoreSections) {
+                if (!Object.hasOwn(backup, key)) continue;
+                const getId = row => {
+                    if (kind === 'route' ? typeof row !== 'string' : !isRestoreMap(row)) return '';
+                    const id = identityOfRecord(row, kind);
+                    return id === '|' || id === '||' ? '' : id;
+                };
+                const known = new Set(currentCore[key].map(getId));
+                sections.set(key, compareBackupRecords(label, backup[key] || [], getId, known));
+            }
+            for (const [key, label] of restoreDocumentSections) {
+                if (!Object.hasOwn(backup, key)) continue;
+                const counter = key === 'invoiceCounter';
+                const entries = counter ? (backup[key] ? [backup[key]] : []) : (backup[key] || []);
+                const getId = row => isRestoreMap(row) ? (counter ? key : getInvoiceDocumentId(row.id)) : '';
+                sections.set(key, compareBackupRecords(label, entries, getId, existingIds.get(key)));
+            }
+            for (const [key, label, current] of [['routeCodes', 'রুট কোড', routeCodes], ['appSettings', 'সেটিংস', appSettings]]) {
+                if (!Object.hasOwn(backup, key)) continue;
+                const known = new Set(Object.keys(current).filter(name => key === 'routeCodes' || current[name] != null));
+                const section = compareBackupRecords(label, Object.entries(backup[key] || {}), ([name]) => isRestoreField(name) ? name : '', known);
+                section.additions = section.additions.map(({ id, value }) => ({ id, value: value[1] }));
+                sections.set(key, section);
+            }
+
+            const paths = new Set((Array.isArray(backup.firestoreDocuments) ? backup.firestoreDocuments : [])
+                .map(document => document?.path).filter(path => typeof path === 'string'));
+            const backupOnly = [
+                ['হালখাতার তারিখ', Array.isArray(backup.halkhataDates) ? backup.halkhataDates.length : [...paths].filter(path => path.startsWith('halkhata_dates/')).length],
+                ['মহাজনের সারাংশ', paths.has('sales_system/mohajonView') ? 1 : 0],
+                ['SPO সারাংশ', paths.has('sales_system/spoToday') ? 1 : 0]
+            ].filter(([, count]) => count);
+            return {
+                sections, backupOnly, coreHash: lastServerCoreHash,
+                pendingCount: [...sections.values()].reduce((sum, section) => sum + section.additions.length, 0)
+            };
+        }
+
+        function renderBackupRestorePreview(plan) {
+            const rows = [...plan.sections.values()].map(({ label, count, matched, additions, skipped }) => `<tr>
+                <td>${escapeHtml(label)}</td><td>${toBanglaNumber(count)}</td><td>${toBanglaNumber(matched.length)}</td>
+                <td>${toBanglaNumber(additions.length)}</td><td>${toBanglaNumber(skipped.length)}</td>
+            </tr>`).join('');
+            const details = [...plan.sections.values()].filter(section => section.count).map(section => `
+                <details style="margin-top:6px;"><summary>${escapeHtml(section.label)} আইডি ও পরিচয়</summary>
+                    <div style="overflow-wrap:anywhere;">${[
+                        ['মিলেছে', section.matched], ['যোগ হবে', section.additions.map(row => row.id)], ['বাদ যাবে', section.skipped]
+                    ].filter(([, ids]) => ids.length).map(([label, ids]) => `<p><b>${label}</b> ${ids.map(escapeHtml).join(', ')}</p>`).join('')}</div>
+                </details>`).join('');
+            const backupOnly = plan.backupOnly.length ? `<p>এই রিস্টোরে যোগ করা যাবে না। ব্যাকআপে আছে ${plan.backupOnly.map(([label, count]) => label + ' ' + toBanglaNumber(count) + 'টি').join(', ')}।</p>` : '';
+            document.getElementById('backupRestorePreviewResult').innerHTML = `
+                <p>মিলেছে কলামটি আইডি বা পরিচয়ের মিল দেখায়। মিল থাকা রেকর্ডের বর্তমান তথ্য রাখা হবে।</p>
+                <table class="data-table"><thead><tr><th>অংশ</th><th>ফাইলে</th><th>মিলেছে</th><th>যোগ হবে</th><th>বাদ যাবে</th></tr></thead>
+                <tbody>${rows}</tbody></table>${details}${backupOnly}`;
+            document.getElementById('applyBackupRestoreButton').disabled = !plan.pendingCount;
+        }
+
+        async function restoreFromBackupJSON(file) {
+            if (!file) return;
+            document.getElementById('restoreBackupInput').value = '';
+            closeModal('backupRestorePreviewModal');
+            if (!checkConnectionOrAlert()) return;
+            if (!backupRestoreDataReady()) {
+                alert('রিস্টোর প্রিভিউয়ের জন্য Firebase থেকে মূল ডাটা, ইনভয়েস ও কালেকশন সম্পূর্ণ লোড হওয়া পর্যন্ত অপেক্ষা করুন।');
+                return;
+            }
+            const generation = backupRestoreGeneration;
+            const status = document.getElementById('backupRestorePreviewStatus');
+            document.getElementById('backupRestorePreviewModal').style.display = 'flex';
+            status.textContent = 'ব্যাকআপ পরীক্ষা করা হচ্ছে…';
+            let backup;
+            try {
+                backup = JSON.parse(await file.text());
+                if (!validateRestoreBackup(backup)) throw new Error('Invalid backup format');
+            } catch {
+                if (generation === backupRestoreGeneration) status.textContent = 'চেনা ব্যাকআপের ডাটা পাওয়া যায়নি। সঠিক ব্যাকআপ JSON বেছে নিন।';
+                return;
+            }
+            if (generation !== backupRestoreGeneration) return;
+            try {
+                const plan = await prepareBackupRestore(backup);
+                if (generation !== backupRestoreGeneration) return;
+                backupRestorePlan = plan;
+                renderBackupRestorePreview(plan);
+                status.textContent = plan.pendingCount
+                    ? toBanglaNumber(plan.pendingCount) + 'টি রেকর্ড রিস্টোরের জন্য প্রস্তুত। যাচাই করে তারপর রিস্টোর করুন।'
+                    : 'এই ব্যাকআপ থেকে যোগ করার মতো রেকর্ড পাওয়া যায়নি।';
+            } catch (error) {
+                console.error('Restore preview read failed:', error);
+                if (generation === backupRestoreGeneration) status.textContent = 'বর্তমান তথ্য যাচাই করা যায়নি। সংযোগ ঠিক হলে ফাইলটি আবার বেছে নিন।';
+            }
+        }
+
+        async function restoreMissingDocuments(key, collection, entries) {
+            const reviveTimestamp = value => isRestoreMap(value) && Object.keys(value).length === 2
+                && typeof value.seconds === 'number' && typeof value.nanoseconds === 'number'
+                ? new firebase.firestore.Timestamp(value.seconds, value.nanoseconds) : value;
+            let added = 0, checked = 0;
+            // রিস্টোরের আগে অন্য সেশনে একই আইডি যুক্ত হলেও সেটি রেখে দিই।
+            const chunkSize = 100;
+            for (let i = 0; i < entries.length; i += chunkSize) {
+                const chunk = entries.slice(i, i + chunkSize);
+                try {
+                    const docs = chunk.map(({ id, value }) => ({
+                        ref: db.collection(collection).doc(id),
+                        data: key === 'cashExpenses' ? Object.fromEntries(Object.entries(value).map(([field, data]) => [field, reviveTimestamp(data)])) : value
+                    }));
+                    added += await db.runTransaction(async transaction => {
+                        const snapshots = await Promise.all(docs.map(doc => transaction.get(doc.ref)));
+                        const missing = docs.filter((doc, index) => !snapshots[index].exists);
+                        missing.forEach(({ ref, data }) => transaction.set(ref, data));
+                        return missing.length;
+                    });
+                    checked += chunk.length;
+                } catch (error) {
+                    console.error('Restore transaction failed:', collection, error);
+                    break;
+                }
+            }
+            return { added, matched: checked - added, unconfirmed: entries.length - checked };
+        }
+
+        async function applyPreviewedBackupRestore() {
+            const plan = backupRestorePlan;
+            if (!plan?.pendingCount || !checkConnectionOrAlert()) return;
+            if (!backupRestoreDataReady() || lastServerCoreHash !== plan.coreHash) {
+                closeModal('backupRestorePreviewModal');
+                alert('রিস্টোরের আগের হিসাব বদলেছে বা ডাটা এখনো লোড হচ্ছে। ব্যাকআপ ফাইলটি আবার বেছে প্রিভিউ দেখুন।');
+                return;
+            }
+            if (!confirm(toBanglaNumber(plan.pendingCount) + 'টি পর্যন্ত মিসিং রেকর্ড ব্যাকআপ থেকে ফিরিয়ে আনবেন?')) return;
+            closeModal('backupRestorePreviewModal');
+            const summary = [];
+            const recordResult = (label, { added, matched = 0, unconfirmed = 0 }) => {
+                summary.push(label + ' — যুক্ত ' + toBanglaNumber(added) + 'টি'
+                    + (matched ? ', ইতিমধ্যে আছে ' + toBanglaNumber(matched) + 'টি' : '')
+                    + (unconfirmed ? ', নিশ্চিত হয়নি ' + toBanglaNumber(unconfirmed) + 'টি' : ''));
+            };
+
+            const coreKeys = [...restoreCoreSections.map(([key]) => key), 'routeCodes'];
+            const coreChanges = coreKeys.filter(key => plan.sections.get(key)?.additions.length);
+            const values = key => (plan.sections.get(key)?.additions || []).map(entry => entry.value);
+            if (coreChanges.length) {
+                routes = routes.concat(values('routes'));
+                products = products.concat(values('products'));
+                stocks = stocks.concat(values('stocks'));
+                retailers = retailers.concat(values('retailers'));
+                stockLogs = stockLogs.concat(values('stockLogs'));
+                routeCodes = { ...routeCodes, ...Object.fromEntries((plan.sections.get('routeCodes')?.additions || []).map(({ id, value }) => [id, value])) };
+                if (!(await syncToFirebase())) {
+                    alert('মূল ডাটা সংরক্ষণ নিশ্চিত হয়নি। এই রিস্টোরের পরের অংশ থামানো হয়েছে। সর্বশেষ অবস্থা দেখে নতুন প্রিভিউ করুন।');
+                    return;
+                }
+                coreChanges.forEach(key => recordResult(plan.sections.get(key).label, { added: values(key).length }));
                 renderRoutes(); renderProducts(); renderStocks(); renderRetailerDropdowns();
                 filterRetailersByRoute(); renderRetailerReport(); renderCustomerDueReport(); updateDashboardStats();
             }
 
-            let addedInvoices = 0;
-            if (Array.isArray(backup.invoices)) {
-                const existingIds = new Set((invoices || []).map(inv => inv.id));
-                const missing = backup.invoices.filter(inv => inv && inv.id && !existingIds.has(inv.id));
-                const CHUNK = 450;
-                for (let i = 0; i < missing.length; i += CHUNK) {
-                    const chunk = missing.slice(i, i + CHUNK);
-                    const batch = db.batch();
-                    chunk.forEach(inv => batch.set(db.collection('sales_invoices').doc(inv.id), inv));
-                    try { await batch.commit(); addedInvoices += chunk.length; }
-                    catch (e) { console.error('Invoice restore batch failed:', e); alert('কিছু ইনভয়েস রিস্টোর করতে সমস্যা হয়েছে, বাকিটা আবার চেষ্টা করুন।'); break; }
-                }
+            for (const [key, label, collection] of restoreDocumentSections) {
+                const additions = plan.sections.get(key)?.additions;
+                if (additions?.length) recordResult(label, await restoreMissingDocuments(key, collection, additions));
             }
 
-            let addedCollections = 0;
-            if (Array.isArray(backup.retailerCollections)) {
-                const existingIds = new Set((retailerCollectionsLive || []).map(c => c.id));
-                const missing = backup.retailerCollections.filter(c => c && c.id && !existingIds.has(c.id));
-                const CHUNK = 450;
-                for (let i = 0; i < missing.length; i += CHUNK) {
-                    const chunk = missing.slice(i, i + CHUNK);
-                    const batch = db.batch();
-                    chunk.forEach(c => batch.set(db.collection('retailer_collections').doc(c.id), c));
-                    try { await batch.commit(); addedCollections += chunk.length; }
-                    catch (e) { console.error('Collection restore batch failed:', e); alert('কিছু কালেকশন রিস্টোর করতে সমস্যা হয়েছে, বাকিটা আবার চেষ্টা করুন।'); break; }
-                }
-            }
-
-            let addedOnlineOrders = 0;
-            if (Array.isArray(backup.onlineOrders)) {
-                const existingIds = new Set((onlineOrders || []).map(o => o && o.id).filter(Boolean));
-                const missing = backup.onlineOrders.filter(o => o && o.id && !existingIds.has(o.id));
-                const CHUNK = 450;
-                for (let i = 0; i < missing.length; i += CHUNK) {
-                    const chunk = missing.slice(i, i + CHUNK);
-                    const batch = db.batch();
-                    chunk.forEach(o => batch.set(db.collection('online_orders').doc(o.id), o));
-                    try { await batch.commit(); addedOnlineOrders += chunk.length; } catch (e) { console.error('Online order restore batch failed:', e); alert('কিছু অনলাইন অর্ডার রিস্টোর করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।'); break; }
-                }
-            }
-
-            let addedOnlineCollections = 0;
-            if (Array.isArray(backup.onlineCollections)) {
-                const existingIds = new Set((onlineCollections || []).map(o => o && o.id).filter(Boolean));
-                const missing = backup.onlineCollections.filter(o => o && o.id && !existingIds.has(o.id));
-                const CHUNK = 450;
-                for (let i = 0; i < missing.length; i += CHUNK) {
-                    const chunk = missing.slice(i, i + CHUNK);
-                    const batch = db.batch();
-                    chunk.forEach(o => batch.set(db.collection('online_collections').doc(o.id), o));
-                    try { await batch.commit(); addedOnlineCollections += chunk.length; } catch (e) { console.error('Online collection restore batch failed:', e); alert('কিছু অনলাইন কালেকশন রিস্টোর করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।'); break; }
-                }
-            }
-
-            // [নতুন] ক্যাশ ফ্লো (cash_expenses): সার্ভারে এখন কোন কোন ডকুমেন্ট আছে তা
-            // সরাসরি পড়ে দেখা হয়, তারপর শুধু যেগুলো নেই সেগুলোই যোগ হয়। যা আগে থেকে
-            // আছে (প্রারম্ভিক ব্যালেন্সসহ) তা কখনো বদলায় না। সার্ভার তালিকা পড়া না গেলে
-            // অনুমান করে কিছু লেখা হয় না।
-            let addedCashExpenses = 0;
-            if (Array.isArray(backup.cashExpenses) && backup.cashExpenses.length) {
+            const settings = plan.sections.get('appSettings');
+            if (settings?.additions.length) {
+                const appRef = db.collection('sales_system').doc('appData');
                 try {
-                    const cashSnap = await db.collection('cash_expenses').get({ source: 'server' });
-                    const existingIds = new Set(cashSnap.docs.map(d => d.id));
-                    const reviveTs = (v) => (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 2 && typeof v.seconds === 'number' && typeof v.nanoseconds === 'number')
-                        ? new firebase.firestore.Timestamp(v.seconds, v.nanoseconds) : v;
-                    const missing = backup.cashExpenses.filter(c => c && c.id && !String(c.id).includes('/') && !existingIds.has(String(c.id)));
-                    const CHUNK = 450;
-                    for (let i = 0; i < missing.length; i += CHUNK) {
-                        const chunk = missing.slice(i, i + CHUNK);
-                        const batch = db.batch();
-                        chunk.forEach(c => {
-                            const revived = {};
-                            Object.keys(c).forEach(k => { revived[k] = reviveTs(c[k]); });
-                            batch.set(db.collection('cash_expenses').doc(String(c.id)), revived);
-                        });
-                        try { await batch.commit(); addedCashExpenses += chunk.length; }
-                        catch (e) { console.error('Cash expenses restore batch failed:', e); alert('কিছু ক্যাশ ফ্লো এন্ট্রি রিস্টোর করতে সমস্যা হয়েছে, বাকিটা আবার চেষ্টা করুন।'); break; }
-                    }
-                } catch (e) {
-                    console.error('Cash expenses restore failed:', e);
-                    alert('ক্যাশ ফ্লোর বর্তমান তালিকা সার্ভার থেকে পড়া যায়নি, তাই ক্যাশ ফ্লো এন্ট্রি রিস্টোর করা হয়নি (কিছুই লেখা হয়নি)। ইন্টারনেট ঠিক করে আবার চেষ্টা করুন।');
+                    const added = await db.runTransaction(async transaction => {
+                        const snapshot = await transaction.get(appRef);
+                        if (!snapshot.exists || !hasStoredRetailerList(snapshot.data())) throw new Error('__RESTORE_DATA_NOT_READY__');
+                        const current = { ...DEFAULT_APP_SETTINGS, ...getStoredAppSettings(snapshot.data()) };
+                        const missing = settings.additions.filter(({ id }) => current[id] == null);
+                        if (missing.length) {
+                            missing.forEach(({ id, value }) => { current[id] = value; });
+                            transaction.update(appRef, { appSettings: current, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+                        }
+                        return missing.length;
+                    });
+                    recordResult(settings.label, { added, matched: settings.additions.length - added });
+                } catch (error) {
+                    console.error('Settings restore failed:', error);
+                    recordResult(settings.label, { added: 0, unconfirmed: settings.additions.length });
                 }
             }
 
-            let restoredInvoiceCounter = false;
-            if (backup.invoiceCounter && typeof backup.invoiceCounter === 'object') {
-                try {
-                    const counterRef = db.collection('sales_system').doc('invoiceCounter');
-                    const counterSnap = await counterRef.get();
-                    if (!counterSnap.exists) { await counterRef.set(backup.invoiceCounter); restoredInvoiceCounter = true; }
-                } catch (e) { console.error('Invoice counter restore failed:', e); }
-            }
-
-            let restoredAppSettings = false;
-            if (backup.appSettings && typeof backup.appSettings === 'object') {
-                const mergedSettings = { ...(appSettings || {}) };
-                Object.keys(backup.appSettings).forEach(k => {
-                    if (mergedSettings[k] === undefined || mergedSettings[k] === null) mergedSettings[k] = backup.appSettings[k];
-                });
-                if (JSON.stringify(mergedSettings) !== JSON.stringify(appSettings || {})) {
-                    try {
-                        await db.collection('sales_system').doc('appData').set({ appSettings: mergedSettings, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
-                        appSettings = mergedSettings;
-                        restoredAppSettings = true;
-                    } catch (e) { console.error('App settings restore failed:', e); }
-                }
-            }
-
-            if (!coreChanged && !addedCashExpenses && !addedInvoices && !addedCollections && !addedOnlineOrders && !addedOnlineCollections && !restoredInvoiceCounter && !restoredAppSettings) {
-                alert('✅ কিছুই মিসিং পাওয়া যায়নি — বর্তমান সব ডাটা ব্যাকআপের সাথে ইতিমধ্যেই মিলে আছে। কিছু রিস্টোর করার প্রয়োজন হয়নি।');
-                return;
-            }
-
-            alert(`✅ রিস্টোর সম্পন্ন হয়েছে।\n\nনতুন যুক্ত হয়েছে:\nরুট: ${addedRoutes}টি\nরুট কোড: ${addedRouteCodes}টি\nপণ্য: ${addedProducts}টি\nস্টক: ${addedStocks}টি\nরিটেইলার: ${addedRetailers}টি\nইনভয়েজ: ${addedInvoices}টি\nকালেকশন: ${addedCollections}টি\nস্টক ইতিহাস: ${addedStockLogs}টি\nক্যাশ ফ্লো এন্ট্রি: ${addedCashExpenses}টি\nঅনলাইন অর্ডার: ${addedOnlineOrders}টি\nঅনলাইন কালেকশন: ${addedOnlineCollections}টি\nইনভয়েজ কাউন্টার: ${restoredInvoiceCounter ? 'পুনরুদ্ধার হয়েছে' : 'কোনো পরিবর্তন নয়'}\nসেটিংস: ${restoredAppSettings ? 'পুনরুদ্ধার হয়েছে' : 'কোনো পরিবর্তন নয়'}\n\nবর্তমান কোনো ডাটা মুছে বা ওভাররাইট করা হয়নি — শুধু যা মিসিং ছিল তা যুক্ত হয়েছে।`);
+            alert('রিস্টোরের ফলাফল\n\n' + summary.join('\n'));
         }
 
-        // পূর্ণ ব্যাকআপ ডাউনলোড — appData-এর সব মূল অ্যারে, প্লাস sales_invoices,
-        // retailer_collections ও cash_expenses কালেকশনের সব ডকুমেন্ট, একটা JSON ফাইলে।
+        let fullDataBackupInProgress = false;
+
         async function downloadFullDataBackup() {
-            if (!checkConnectionOrAlert()) return;
-            // অ্যাপ খোলার সময় শুধু পেন্ডিং পড়া হয়, তাই এখানে পুরো অনলাইন অর্ডার/কালেকশন একবার লোড করে নেওয়া হয়
-            if (!onlineOrdersFirstLoadDone) await loadOnlineOrdersOnce();
-            if (!onlineCollectionsFirstLoadDone) await loadOnlineCollectionsOnce();
-            if (!(initialDataLoaded && serverDataWasLoaded && lastServerCoreHash && invoicesFirstLoadDone && collectionsFirstLoadDone && onlineOrdersFirstLoadDone && onlineCollectionsFirstLoadDone)) {
-                alert('সম্পূর্ণ ব্যাকআপ নেওয়ার আগে Firebase-এর মূল ডাটা, সব ইনভয়েস, কালেকশন, অনলাইন অর্ডার ও অনলাইন কালেকশন সম্পূর্ণ লোড হওয়া পর্যন্ত অপেক্ষা করুন। অসম্পূর্ণ ব্যাকআপ বন্ধ রাখা হয়েছে।');
-                return;
-            }
-            // [সংশোধন ১৬ঘ] ব্যাকআপে এখন অনলাইন অর্ডার, কালেকশন রিকোয়েস্ট আর ইনভয়েস
-            // কাউন্টারও থাকে। (রিস্টোর আগের মতোই শুধু মূল ডাটা ফেরত আনে — এগুলো
-            // শুধু রেকর্ড হিসেবে ফাইলে রাখা থাকে।)
-            let invoiceCounterData = null;
+            if (fullDataBackupInProgress || !checkConnectionOrAlert()) return;
+            fullDataBackupInProgress = true;
+            showSaveToast('Firebase থেকে ব্যাকআপের ডাটা পড়া হচ্ছে…');
             try {
-                const counterSnap = await db.collection('sales_system').doc('invoiceCounter').get();
-                invoiceCounterData = counterSnap.exists ? counterSnap.data() : null;
-            } catch (e) {
-                console.error('Invoice counter backup read failed:', e);
-                alert('Invoice counter পড়া যায়নি। নিরাপত্তার জন্য অসম্পূর্ণ ব্যাকআপ ডাউনলোড করা বন্ধ রাখা হয়েছে। আবার চেষ্টা করুন।');
-                return;
+                const systemIds = ['appData', 'invoiceCounter', 'mohajonView', 'spoToday'];
+                const collectionNames = ['sales_invoices', 'retailer_collections', 'online_orders', 'online_collections', 'cash_expenses', 'halkhata_dates'];
+                const systemRef = db.collection('sales_system');
+                const [systemSnapshots, collectionEntries] = await Promise.all([
+                    Promise.all(systemIds.map(id => systemRef.doc(id).get({ source: 'server' }))),
+                    Promise.all(collectionNames.map(async name => {
+                        const snapshot = await db.collection(name).get({ source: 'server' });
+                        return [name, snapshot.docs];
+                    }))
+                ]);
+                const [appDataSnapshot, invoiceCounterSnapshot] = systemSnapshots;
+                if (!appDataSnapshot.exists) throw new Error('__APPDATA_MISSING__');
+                const appData = appDataSnapshot.data();
+                const groups = { sales_system: systemSnapshots.filter(doc => doc.exists), ...Object.fromEntries(collectionEntries) };
+                const recordCounts = Object.fromEntries(Object.entries(groups).map(([name, docs]) => [name, docs.length]));
+                const firestoreDocuments = Object.entries(groups).flatMap(([name, docs]) =>
+                    docs.map(doc => ({ path: name + '/' + doc.id, data: doc.data() }))
+                );
+
+                // আগের JSON ফরম্যাটের ঘরগুলোর পাশাপাশি আসল Firestore path ও ডাটা রাখি।
+                const rows = name => groups[name].map(doc => ({ ...doc.data(), id: doc.id }));
+                const savedInvoiceIds = new Set(groups.sales_invoices.flatMap(doc => [doc.id, getInvoiceDocumentId(doc.data().id)]));
+                const archived = Array.isArray(appData.invoices) ? appData.invoices.filter(invoice => {
+                    if (!invoice || typeof invoice !== 'object' || Array.isArray(invoice)) return false;
+                    const id = getInvoiceDocumentId(invoice.id);
+                    return !id || !savedInvoiceIds.has(id);
+                }) : [];
+                const backup = {
+                    backupFormatVersion: 2,
+                    backupTakenAt: new Date().toISOString(),
+                    recordCounts,
+                    firestoreDocuments,
+                    routes: appData.routes || [],
+                    routeCodes: appData.routeCodes || {},
+                    products: appData.products || [],
+                    stocks: appData.stocks || [],
+                    stockLogs: appData.stockLogs || [],
+                    retailers: appData.retailers || [],
+                    invoices: rows('sales_invoices').concat(archived),
+                    retailerCollections: rows('retailer_collections'),
+                    onlineOrders: rows('online_orders'),
+                    onlineCollections: rows('online_collections'),
+                    invoiceCounter: invoiceCounterSnapshot.exists ? invoiceCounterSnapshot.data() : null,
+                    cashExpenses: rows('cash_expenses'),
+                    halkhataDates: rows('halkhata_dates'),
+                    appSettings: getStoredAppSettings(appData)
+                };
+                const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `sales_system_full_backup_${getLocalISODate()}.json`;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                alert(`ব্যাকআপ ফাইল তৈরি হয়েছে।\n\nFirestore ডকুমেন্ট ${firestoreDocuments.length}টি। এর মধ্যে হালখাতা ${recordCounts.halkhata_dates}টি। প্রতিটি কালেকশনের সংখ্যা ফাইলে আছে।`);
+            } catch (error) {
+                console.error('Backup read failed:', error);
+                alert('ব্যাকআপের সব তথ্য সার্ভার থেকে পাওয়া যায়নি। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।');
+            } finally {
+                fullDataBackupInProgress = false;
             }
-            // [নতুন] ক্যাশ ফ্লোর সব ডকুমেন্ট (দৈনিক খরচ, কোম্পানিকে পেমেন্ট, পণ্য কেনা,
-            // মালিককে দেওয়া, এবং প্রারম্ভিক ব্যালেন্স OPENING_BALANCE ও
-            // COMPANY_OPENING_BALANCE) — আগে এগুলো ব্যাকআপে ছিল না। এই কালেকশনের
-            // লাইভ লিসেনার সবসময় চালু থাকে না, তাই মেমোরির তালিকা না ধরে সরাসরি
-            // সার্ভার থেকে পড়া হচ্ছে। পড়া ব্যর্থ হলে অসম্পূর্ণ ব্যাকআপ না নিয়ে বন্ধ রাখা হয়।
-            let cashExpensesData = [];
-            try {
-                const cashSnap = await db.collection('cash_expenses').get({ source: 'server' });
-                cashExpensesData = cashSnap.docs.map(d => {
-                    const data = d.data() || {};
-                    return data.id ? data : { ...data, id: d.id };
-                });
-            } catch (e) {
-                console.error('Cash expenses backup read failed:', e);
-                alert('ক্যাশ ফ্লোর তথ্য (cash_expenses) সার্ভার থেকে পড়া যায়নি। নিরাপত্তার জন্য অসম্পূর্ণ ব্যাকআপ ডাউনলোড করা বন্ধ রাখা হয়েছে। ইন্টারনেট ঠিক করে আবার চেষ্টা করুন।');
-                return;
-            }
-            const backup = {
-                backupTakenAt: new Date().toISOString(),
-                routes: routes || [],
-                routeCodes: routeCodes || {},
-                products: products || [],
-                stocks: stocks || [],
-                stockLogs: stockLogs || [],
-                retailers: retailers || [],
-                invoices: invoices.map(inv => archivedInvoicesById.get(inv.id)?.data || inv),
-                retailerCollections: retailerCollectionsLive || [],
-                onlineOrders: onlineOrders || [],
-                onlineCollections: onlineCollections || [],
-                invoiceCounter: invoiceCounterData,
-                cashExpenses: cashExpensesData,
-                appSettings: appSettings || {}
-            };
-            const json = JSON.stringify(backup, null, 2);
-            const blob = new Blob([json], { type: 'application/json' });
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(blob);
-            const dateStr = getLocalISODate();
-            link.download = `sales_system_full_backup_${dateStr}.json`;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            alert('সম্পূর্ণ ডাটা ব্যাকআপ ডাউনলোড হয়েছে।\n\nফাইলে আছে: ইনভয়েস ' + (invoices || []).length + 'টি, কালেকশন ' + (retailerCollectionsLive || []).length + 'টি, রিটেইলার ' + (retailers || []).length + 'টি, পণ্য ' + (products || []).length + 'টি, স্টক ইতিহাস ' + (stockLogs || []).length + 'টি, ক্যাশ ফ্লো এন্ট্রি ' + cashExpensesData.length + 'টি।\n\nফাইলটা নিরাপদ জায়গায় (যেমন Google Drive/পেনড্রাইভ) রেখে দিন।');
         }
 
 
@@ -10467,14 +10825,22 @@ function renderStockMultiProductList() {
             // একই পণ্য কার্টুন ও পিস দুইভাবেই বিক্রি হলেও সঠিকভাবে যোগ হয়।
             const productSummaryMap = new Map();
             const groupMap = new Map();
-            filtered.forEach(inv => {
-                const buyerRet = resolveRetailerForInvoice(inv);
-                const buyerName = buyerRet ? (buyerRet.name || displayTraderName(buyerRet.trader)) : displayTraderName(inv.retailer);
+            const buyers = new Map();
+            filtered.forEach((inv, index) => {
+                const resolved = inv.isWalkIn ? null : resolveRetailerForInvoice(inv);
+                const buyerRet = resolved?.id && (!inv.retailerId || resolved.id === inv.retailerId) ? resolved : null;
+                const retailerId = inv.isWalkIn ? '' : String(inv.retailerId || buyerRet?.id || '');
+                const buyerKey = retailerId ? 'retailer:' + retailerId : 'invoice:' + index;
+                if (!buyers.has(buyerKey)) {
+                    const name = buyerRet ? (buyerRet.name || displayTraderName(buyerRet.trader)) : (inv.buyerName || displayTraderName(inv.retailer));
+                    buyers.set(buyerKey, { name, reference: retailerId || inv.invoiceNo || inv.id || toBanglaNumber(index + 1) });
+                }
                 (inv.items || []).forEach(it => {
+                    if (!it) return;
                     const { netTotal, cartonQty, pieceQty, cartonPrice, piecePrice } = getItemLineAmounts(it);
-                    const key = `${buyerName}||${inv.date || ''}||${it.name || ''}`;
+                    const key = JSON.stringify([buyerKey, inv.date || '', it.name || '']);
                     if (!groupMap.has(key)) {
-                        groupMap.set(key, { buyerName, date: inv.date || '', productName: it.name || '', cartonQty: 0, pieceQty: 0, cartonPrice, piecePrice, total: 0 });
+                        groupMap.set(key, { buyerKey, date: inv.date || '', productName: it.name || '', cartonQty: 0, pieceQty: 0, cartonPrice, piecePrice, total: 0 });
                     }
                     const g = groupMap.get(key);
                     g.cartonQty += cartonQty;
@@ -10487,13 +10853,18 @@ function renderStockMultiProductList() {
                 });
             });
 
+            const buyerNameCounts = new Map();
+            buyers.forEach(({ name }) => buyerNameCounts.set(name, (buyerNameCounts.get(name) || 0) + 1));
             const flatRows = Array.from(groupMap.values()).map(g => {
                 let qtyText = '', unitPrice = 0;
                 if (g.cartonQty > 0) { qtyText = `${g.cartonQty} কার্টুন`; unitPrice = g.cartonPrice; }
                 if (g.pieceQty > 0) { qtyText += (qtyText ? ' + ' : '') + `${g.pieceQty} পিস`; if (!unitPrice) unitPrice = g.piecePrice; }
-                return { buyerName: g.buyerName, date: g.date, productName: g.productName, qtyText, unitPrice, total: g.total };
+                const { name, reference } = buyers.get(g.buyerKey);
+                const buyerLabel = buyerNameCounts.get(name) > 1 ? `${name} [${reference}]` : name;
+                return { buyerKey: g.buyerKey, buyerName: name, buyerLabel, date: g.date, productName: g.productName, qtyText, unitPrice, total: g.total };
             });
-            flatRows.sort((a, b) => a.buyerName.localeCompare(b.buyerName) || (parseBanglaOrISODate(a.date) || 0) - (parseBanglaOrISODate(b.date) || 0));
+            flatRows.sort((a, b) => a.buyerName.localeCompare(b.buyerName) || a.buyerKey.localeCompare(b.buyerKey)
+                || (parseBanglaOrISODate(a.date) || 0) - (parseBanglaOrISODate(b.date) || 0));
 
             let grandTotal = 0;
             const dataStartRow = sheet.rowCount + 1;
@@ -10505,11 +10876,11 @@ function renderStockMultiProductList() {
                 // সারিগুলো একসাথে মার্জ করে দেওয়া হবে, যাতে শুধু একবারই
                 // তারিখ/নাম দেখা যায়, শুধু পণ্য আর পরিমাণ ভাগে ভাগে দেখাবে।
                 const prev = flatRows[i - 1];
-                const sameGroup = prev && prev.buyerName === r.buyerName && prev.date === r.date;
+                const sameGroup = prev && prev.buyerKey === r.buyerKey && prev.date === r.date;
                 const values = [
                     toBanglaNumber(i + 1),
                     sameGroup ? '' : toBanglaNumber(r.date),
-                    sameGroup ? '' : r.buyerName,
+                    sameGroup ? '' : r.buyerLabel,
                     r.productName,
                     r.qtyText,
                     toBanglaNumber(Math.round(r.unitPrice)),
@@ -10520,8 +10891,9 @@ function renderStockMultiProductList() {
                     cell.value = v;
                     cell.font = { size: 11, name: REPORT_FONT };
                     cell.border = allBorders;
-                    cell.alignment = { horizontal: (idx === 2 || idx === 3) ? 'left' : 'center', vertical: 'middle' };
+                    cell.alignment = { horizontal: (idx === 2 || idx === 3) ? 'left' : 'center', vertical: 'middle', wrapText: idx === 2 };
                 });
+                if (!sameGroup && r.buyerLabel !== r.buyerName) sheet.getRow(rowNum).height = 32;
             });
 
             // তারিখ (কলাম ২) আর রিটেইলারের নাম (কলাম ৩) কলামে পরপর একই
@@ -10531,7 +10903,7 @@ function renderStockMultiProductList() {
                 for (let i = 1; i <= flatRows.length; i++) {
                     const r = flatRows[i];
                     const startR = flatRows[groupStartIdx];
-                    const sameAsStart = r && r.buyerName === startR.buyerName && r.date === startR.date;
+                    const sameAsStart = r && r.buyerKey === startR.buyerKey && r.date === startR.date;
                     if (!sameAsStart) {
                         const groupEndIdx = i - 1;
                         if (groupEndIdx > groupStartIdx) {
@@ -10540,7 +10912,7 @@ function renderStockMultiProductList() {
                             sheet.mergeCells(topRow, 2, bottomRow, 2);
                             sheet.mergeCells(topRow, 3, bottomRow, 3);
                             sheet.getCell(topRow, 2).alignment = { horizontal: 'center', vertical: 'middle' };
-                            sheet.getCell(topRow, 3).alignment = { horizontal: 'left', vertical: 'middle' };
+                            sheet.getCell(topRow, 3).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
                         }
                         groupStartIdx = i;
                     }
@@ -10657,9 +11029,38 @@ function renderStockMultiProductList() {
             return time + (priority / 1000);
         }
 
-        function getRetailerAllLedgerTransactions(ret) {
+        function getLedgerOpeningDueRows(ret) {
+            const dates = new Set();
+            const history = Array.isArray(ret.openingDueHistory) ? ret.openingDueHistory : [];
+            for (const entry of [...history, ret.openingDue]) {
+                if (!entry) continue;
+                for (const date of [entry.date, entry.replacedOn]) {
+                    const iso = toLocalISODate(parseBanglaOrISODate(date));
+                    if (iso) dates.add(iso);
+                }
+            }
             const rows = [];
-            if (ret && ret.openingDue && Number(ret.openingDue.amount || 0) > 0) {
+            let previousAmount = 0;
+            for (const date of [...dates].sort()) {
+                const effective = getEffectiveOpeningDue(ret, date);
+                const amount = Number(effective?.amount) || 0;
+                const difference = amount - previousAmount;
+                previousAmount = amount;
+                if (!difference) continue;
+                rows.push({
+                    date: isoToSystemDate(date), type: 'আগের বাকি',
+                    ref: rows.length ? 'আগের বাকি সমন্বয়' : (effective?.id || 'OPENING_DUE'),
+                    sales: 0, credit: difference, collection: 0, cashDepositAmount: 0, balanceEffect: difference,
+                    transactionType: 'openingDue', id: effective?.id || '',
+                    canEdit: effective === ret.openingDue && Boolean(effective?.id)
+                });
+            }
+            return rows;
+        }
+
+        function getRetailerAllLedgerTransactions(ret, openingRows) {
+            const rows = openingRows || [];
+            if (!openingRows && ret && ret.openingDue && Number(ret.openingDue.amount || 0) > 0) {
                 rows.push({date: ret.openingDue.date || '', type:'আগের বাকি', ref:ret.openingDue.id || 'OPENING_DUE', sales:0, credit:Number(ret.openingDue.amount||0)||0, collection:0, cashDepositAmount:0, balanceEffect:Number(ret.openingDue.amount||0)||0, transactionType:'openingDue', id:ret.openingDue.id || 'OPENING_DUE'});
             }
             getInvoicesForRetailer(ret).forEach(inv => {
@@ -10720,7 +11121,7 @@ function renderStockMultiProductList() {
         }
 
         function getRetailerOpeningBase(ret) {
-            if (ret && ret.openingDue) return 0;
+            if (ret && (ret.openingDue || ret.openingDueHistory?.length)) return 0;
             const all = getRetailerAllLedgerTransactions(ret).filter(r => r.transactionType !== 'openingDue');
             // যদি এই কাস্টমারের কোনো ইনভয়েস/কালেকশন ট্রানজেকশন রেকর্ড করা থাকে,
             // তাহলে লেজারের শুরুর ব্যালেন্স সবসময় ০ হবে — কারণ সেই সব ট্রানজেকশনই
@@ -11096,7 +11497,7 @@ function renderStockMultiProductList() {
             // তারিখ ফাঁকা রাখলে সেদিকে কোনো সীমা থাকবে না — অর্থাৎ সম্পূর্ণ ইতিহাস দেখানো হবে
             const startDate = from ? new Date(from+'T00:00:00') : null;
             const endDate = to ? new Date(to+'T23:59:59') : null;
-            const all=getRetailerAllLedgerTransactions(ret).filter(r => {
+            const all=getRetailerAllLedgerTransactions(ret, getLedgerOpeningDueRows(ret)).filter(r => {
                 const d=parseBanglaOrISODate(r.date);
                 return !!d;
             });
@@ -11166,7 +11567,7 @@ function renderStockMultiProductList() {
                     <td style="text-align:right; white-space:nowrap;">${r.collection.toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;">${(r.cashDepositAmount || 0).toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;"><b>${running.toLocaleString('en-US')} ৳</b></td>
-                    <td style="text-align:center; white-space:nowrap;"><button class="btn-action btn-edit" onclick="editLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">এডিট</button><button class="btn-action btn-delete" onclick="deleteLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">ডিলিট</button></td>
+                    <td style="text-align:center; white-space:nowrap;">${r.transactionType === 'openingDue' && !r.canEdit ? '—' : `<button class="btn-action btn-edit" onclick="editLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">এডিট</button><button class="btn-action btn-delete" onclick="deleteLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">ডিলিট</button>`}</td>
                 </tr>` });
             });
             // নতুন তারিখ উপরে, পুরোনো তারিখ নিচে — তাই array উল্টে দিয়ে সিরিয়াল
@@ -11663,6 +12064,7 @@ function renderStockMultiProductList() {
         // দেওয়া হচ্ছে (মুছে ফেলার বাটনে দিলাম না, কারণ দুইবার ডিলিট করলে
         // ক্ষতির কিছু নেই, দ্বিতীয়বার শুধু কিছু পাবে না)।
         saveInvoiceData = guardAgainstDoubleSubmit(saveInvoiceData, 'saveInvoiceData');
+        saveSettings = guardAgainstDoubleSubmit(saveSettings, 'saveSettings');
         saveProduct = guardAgainstDoubleSubmit(saveProduct, 'saveProduct');
         saveStock = guardAgainstDoubleSubmit(saveStock, 'saveStock');
         saveRetailer = guardAgainstDoubleSubmit(saveRetailer, 'saveRetailer');
@@ -11673,7 +12075,7 @@ function renderStockMultiProductList() {
         // অ্যাপ্রুভাল সরাসরি সেভ করে না, শুধু কালেকশন পপ-আপ খোলে, তাই আর
         // দরকার নেই। আসল সেভটা saveCollection-এর গার্ডেই সুরক্ষিত।)
         rejectOnlineCollection = guardAgainstDoubleSubmit(rejectOnlineCollection, 'rejectOnlineCollection');
-        restoreFromBackupJSON = guardAgainstDoubleSubmit(restoreFromBackupJSON, 'restoreFromBackupJSON');
+        applyPreviewedBackupRestore = guardAgainstDoubleSubmit(applyPreviewedBackupRestore, 'applyPreviewedBackupRestore');
         saveCreditLimit = guardAgainstDoubleSubmit(saveCreditLimit, 'saveCreditLimit');
         // যেসব Edit/Delete action-এর ভেতরে সরাসরি Firestore write আছে,
         // সেগুলোকেও একই loading + double-submit protection-এর আওতায় আনা হলো।
@@ -12122,11 +12524,7 @@ function renderStockMultiProductList() {
             if (!d) return false;
             return toLocalISODate(d) <= asOfISO;
         };
-        const effectiveOpening = getEffectiveOpeningDue(ret, asOfISO);
-        let openingAmt = 0;
-        if (effectiveOpening && Number(effectiveOpening.amount)) {
-            openingAmt = isOnOrBefore(effectiveOpening.date) ? (Number(effectiveOpening.amount) || 0) : 0;
-        }
+        const openingAmt = Number(getEffectiveOpeningDue(ret, asOfISO)?.amount) || 0;
         const credit = getInvoicesForRetailer(ret)
             .filter(inv => inv.invoiceType === 'Credit' && isOnOrBefore(inv.date))
             .reduce((sum, inv) => sum + Math.round(Number(inv.totalAmount || 0) || 0), 0);
@@ -12169,6 +12567,45 @@ function renderStockMultiProductList() {
         const dailyExpTotal = getCashExpenseEntriesInRange(openingISO, asOfISO, 'daily_expense').filter(e => !e.voided).reduce((s, e) => s + (Number(e.amount) || 0), 0);
         const companyPayTotal = getCashExpenseEntriesInRange(openingISO, asOfISO, 'company_payment').filter(e => !e.voided).reduce((s, e) => s + (Number(e.amount) || 0), 0);
         return openingAmt + totalSales - dueAsOf - dailyExpTotal - companyPayTotal;
+    }
+
+    function renderCashBalanceComparison(openingDate, asOfDate, openingAmount, currentBalance, dailyExpense, companyPayment) {
+        const open = document.getElementById('cashBalanceComparison')?.open ? ' open' : '';
+        const start = `<details id="cashBalanceComparison"${open} style="margin-bottom:14px;">
+            <summary>ক্যাশ ফ্লোর অঙ্ক তুলনা</summary>`;
+        if (!openingDate) return start + '<p>তুলনার জন্য প্রারম্ভিক ব্যালেন্সের তারিখ প্রয়োজন।</p></details>';
+        if (asOfDate < openingDate) return start + '<p>তুলনার তারিখ প্রারম্ভিক ব্যালেন্সের তারিখ থেকে শুরু হবে।</p></details>';
+
+        let cashDeposits = 0, missingDeposits = 0;
+        getSalesInvoicesInDateRange(openingDate, asOfDate).forEach(invoice => {
+            if (invoice.invoiceType !== 'Cash') return;
+            const raw = invoice.cashDeposit;
+            const amount = (typeof raw === 'number' || (typeof raw === 'string' && raw.trim())) ? Number(raw) : NaN;
+            if (Number.isFinite(amount)) cashDeposits += amount;
+            else missingDeposits++;
+        });
+        const collections = getAllCollectionsInRange(openingDate, asOfDate, '').reduce((sum, row) => sum + row.amount, 0);
+        const trialBalance = openingAmount + cashDeposits + collections - dailyExpense - companyPayment;
+        const lines = [
+            ['প্রারম্ভিক হাতে নগদ', openingAmount],
+            ['+ নগদ ইনভয়েসে সেভ করা জমা', cashDeposits],
+            ['+ কালেকশন', collections],
+            ['− দৈনিক খরচ', dailyExpense],
+            ['− কোম্পানিকে পেমেন্ট', companyPayment]
+        ];
+        return start + `
+            <p>${escapeHtml(isoToSystemDate(openingDate))} থেকে ${escapeHtml(isoToSystemDate(asOfDate))} পর্যন্ত</p>
+            <table class="data-table" id="cashBalanceComparisonTable">
+                <thead><tr><th scope="col">হিসাব</th><th scope="col" style="text-align:right;">টাকা</th></tr></thead>
+                <tbody>
+                    ${lines.map(([label, value]) => `<tr><td>${label}</td><td style="text-align:right;">${formatMoney(value)}</td></tr>`).join('')}
+                    <tr><th scope="row">বর্তমান রিপোর্টের নগদ</th><td style="text-align:right;">${formatMoney(currentBalance)}</td></tr>
+                    <tr><th scope="row">পরীক্ষামূলক নগদ</th><td style="text-align:right;">${formatMoney(trialBalance)}</td></tr>
+                    <tr><th scope="row">পার্থক্য</th><td style="text-align:right;">${formatMoney(trialBalance - currentBalance)}</td></tr>
+                </tbody>
+            </table>
+            ${missingDeposits ? `<p>${toBanglaNumber(missingDeposits)}টি নগদ ইনভয়েসে জমার অঙ্ক পাওয়া যায়নি। পরীক্ষামূলক অঙ্কে পাওয়া জমা ধরা হয়েছে।</p>` : ''}
+        </details>`;
     }
 
     // opening_balance ছাড়া বাকি সব খরচ এন্ট্রি — বাতিল হওয়া এন্ট্রিও ফেরত দেয় (তালিকায়
@@ -12400,8 +12837,11 @@ function renderStockMultiProductList() {
         const from = document.getElementById('cashFlowFromDate').value;
         const to = document.getElementById('cashFlowToDate').value;
         const catFilter = document.getElementById('cashFlowCategoryFilter').value;
-        if (!from || !to) { alert('দুটি তারিখ নির্বাচন করুন।'); return; }
-        if (from > to) { alert('শুরুর তারিখ শেষ তারিখের পরে হতে পারবে না।'); return; }
+        if (!from || !to || from > to) {
+            document.getElementById('cashBalanceComparison')?.remove();
+            alert(!from || !to ? 'দুটি তারিখ নির্বাচন করুন।' : 'শুরুর তারিখ শেষ তারিখের পরে হতে পারবে না।');
+            return;
+        }
 
         // ===== ১. নগদ ব্যালেন্স (প্রারম্ভিক ব্যালেন্স থেকে "তারিখ পর্যন্ত") =====
         // [হালনাগাদ] আগে এখানে "বর্তমান মোট বাকি" সবসময় আজকের হিসাব নিত (তাই
@@ -12431,6 +12871,7 @@ function renderStockMultiProductList() {
                 </div>
                 <div style="font-size:24px; font-weight:bold; color:#7a5c00; margin-top:8px;">= ${runningBalance.toLocaleString('en-US')} ৳</div>
             </div>`;
+            balanceHtml += renderCashBalanceComparison(openingDate ? openingISO : '', to, openingAmt, runningBalance, dailyExpTotal, companyPayTotal);
         } else {
             balanceHtml = `<div style="background:#f5f5f5; border-radius:10px; padding:10px; margin-bottom:14px; font-size:13px; color:#777;">প্রারম্ভিক ব্যালেন্স সেট করা নেই — তাই নগদ ব্যালেন্স এখনো হিসাব করা যাচ্ছে না। উপরের বাটনে চেপে একবার সেট করে দিন।</div>`;
         }
