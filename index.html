@@ -2412,10 +2412,10 @@ body.edit-modal-open { overflow: hidden !important; }
                 <span class="close-btn" onclick="closeModal('retailerReportModal')">&times;</span>
             </div>
             <div style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap:10px; flex-wrap:wrap;">
-                <select id="retailerReportRouteFilter" onchange="filterReportTable()" style="padding: 7px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px;">
+                <select id="retailerReportRouteFilter" onchange="renderRetailerReport()" style="padding: 7px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px;">
                     <option value="">-- সব রুট --</option>
                 </select>
-                <input type="text" id="reportSearchInput" onkeyup="filterReportTable()" placeholder="রুট, ট্রেডার্স বা প্রোপাইটর দিয়ে খুঁজুন..." style="padding: 7px; width: 300px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px;">
+                <input type="text" id="reportSearchInput" oninput="renderRetailerReport()" placeholder="রুট, ট্রেডার্স বা প্রোপাইটর দিয়ে খুঁজুন..." style="padding: 7px; width: 300px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px;">
                 <span id="totalRetailerCount" style="font-size: 15px; font-weight: bold; color: #4a6c82;"></span>
                 <button class="btn-submit" style="width:auto; padding:7px 14px; background:#4a6c82;" onclick="downloadRetailerReportCSV()">ডাউনলোড</button>
             </div>
@@ -2447,12 +2447,12 @@ body.edit-modal-open { overflow: hidden !important; }
                 <span class="close-btn" onclick="closeModal('customerDueReportModal')">&times;</span>
             </div>
             <div style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap:10px; flex-wrap:wrap;">
-                <select id="dueReportRouteFilter" onchange="renderCustomerDueReport(document.getElementById('dueReportSearchInput').value)" style="padding: 7px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px;">
+                <select id="dueReportRouteFilter" onchange="renderCustomerDueReport()" style="padding: 7px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px;">
                     <option value="">-- সব রুট --</option>
                 </select>
-                <input type="text" id="dueReportSearchInput" onkeyup="filterDueReportTable()" placeholder="রুট বা ট্রেডার্স দিয়ে খুঁজুন..." style="padding: 7px; width: 300px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px;">
+                <input type="text" id="dueReportSearchInput" oninput="renderCustomerDueReport()" placeholder="রুট বা ট্রেডার্স দিয়ে খুঁজুন..." style="padding: 7px; width: 300px; border: 1px solid #ccc; border-radius: 4px; font-size: 15px;">
                 <label style="font-size:13px; color:#555; display:flex; align-items:center; gap:6px;">বাকি হিসাব যে তারিখ পর্যন্ত:
-                    <input type="date" id="dueReportAsOfDate" onchange="renderCustomerDueReport(document.getElementById('dueReportSearchInput').value)" style="padding:6px; border:1px solid #ccc; border-radius:4px; font-size:14px;">
+                    <input type="date" id="dueReportAsOfDate" onchange="renderCustomerDueReport()" style="padding:6px; border:1px solid #ccc; border-radius:4px; font-size:14px;">
                 </label>
                 <span id="totalDueAmountSpan" style="font-size: 15px; font-weight: bold; color: #d9534f;"></span>
                 <button class="btn-submit" style="width:auto; padding:7px 14px; background:#4a6c82;" onclick="downloadDueReportCSV()">ডাউনলোড</button>
@@ -7820,7 +7820,8 @@ function renderStockMultiProductList() {
             return String(address || '').trim();
         }
 
-        function renderRetailerReport(filterText = '') {
+        function renderRetailerReport(filterText = document.getElementById('reportSearchInput').value) {
+            const query = filterText.toLowerCase();
             const tbody = document.getElementById('retailerReportTableBody');
             tbody.innerHTML = '';
             const routeFilterEl = document.getElementById('retailerReportRouteFilter');
@@ -7839,7 +7840,7 @@ function renderStockMultiProductList() {
             sorted.forEach(({ ret, index }) => {
                 if (routeFilter && ret.route !== routeFilter) return;
                 const searchStr = `${ret.route} ${ret.trader} ${ret.name} ${ret.address} ${ret.mobile}`.toLowerCase();
-                if (filterText === '' || searchStr.includes(filterText.toLowerCase())) {
+                if (searchStr.includes(query)) {
                     count++;
                     tbody.innerHTML += `
                         <tr>
@@ -7865,11 +7866,6 @@ function renderStockMultiProductList() {
             document.getElementById('totalRetailerCount').innerText = routeFilter
                 ? `${escapeHtml(routeFilter)} রুটে রিটেইলার: ${count} জন`
                 : `মোট রিটেইলার: ${count} জন`;
-        }
-
-        function filterReportTable() {
-            const query = document.getElementById('reportSearchInput').value;
-            renderRetailerReport(query);
         }
 
         function editRetailerByTrader(trader) {
@@ -7911,7 +7907,8 @@ function renderStockMultiProductList() {
             renderCustomerDueReport();
         }
 
-        function renderCustomerDueReport(filterText = '') {
+        function renderCustomerDueReport(filterText = document.getElementById('dueReportSearchInput').value) {
+            const query = filterText.toLowerCase();
             const tbody = document.getElementById('customerDueReportTableBody');
             tbody.innerHTML = '';
             const routeFilterEl = document.getElementById('dueReportRouteFilter');
@@ -7950,7 +7947,7 @@ function renderStockMultiProductList() {
             sorted.forEach(({ ret, index }) => {
                 if (routeFilter && ret.route !== routeFilter) return;
                 const searchStr = `${ret.route} ${ret.trader} ${ret.name}`.toLowerCase();
-                if(filterText === '' || searchStr.includes(filterText.toLowerCase())) {
+                if(searchStr.includes(query)) {
                     count++;
                     const due = dueByRetailer.get(ret) || 0;
                     filteredTotalDue += due;
@@ -8195,12 +8192,28 @@ function renderStockMultiProductList() {
             return rows;
         }
 
-        function renderCollectionReport() {
+        function getValidCollectionReportFilters() {
             const from = document.getElementById('collectionReportFromDate').value;
             const to = document.getElementById('collectionReportToDate').value;
             const routeFilter = document.getElementById('collectionReportRouteFilter').value;
-            if (!from || !to) { alert('দুটি তারিখ নির্বাচন করুন।'); return; }
-            if (from > to) { alert('শুরুর তারিখ শেষ তারিখের পরে হতে পারবে না।'); return; }
+            let dateError = '';
+            if (!from || !to) {
+                dateError = 'দুটি তারিখ নির্বাচন করুন।';
+            } else if (from > to) {
+                dateError = 'শুরুর তারিখ শেষ তারিখের পরে হতে পারবে না।';
+            }
+            if (dateError) {
+                document.getElementById('collectionReportResult').innerHTML =
+                    `<div role="status" style="padding:16px;text-align:center;color:#a42824;">${escapeHtml(dateError)}</div>`;
+                return null;
+            }
+            return { from, to, routeFilter };
+        }
+
+        function renderCollectionReport() {
+            const filters = getValidCollectionReportFilters();
+            if (!filters) return;
+            const { from, to, routeFilter } = filters;
             const rows = getAllCollectionsInRange(from, to, routeFilter);
             const container = document.getElementById('collectionReportResult');
             if (rows.length === 0) {
@@ -8237,11 +8250,9 @@ function renderStockMultiProductList() {
         }
 
         function downloadCollectionReportCSV() {
-            const from = document.getElementById('collectionReportFromDate').value;
-            const to = document.getElementById('collectionReportToDate').value;
-            const routeFilter = document.getElementById('collectionReportRouteFilter').value;
-            if (!from || !to) { alert('দুটি তারিখ নির্বাচন করুন।'); return; }
-            if (from > to) { alert('শুরুর তারিখ শেষ তারিখের পরে হতে পারবে না।'); return; }
+            const filters = getValidCollectionReportFilters();
+            if (!filters) return;
+            const { from, to, routeFilter } = filters;
             const rows = getAllCollectionsInRange(from, to, routeFilter);
             if (rows.length === 0) { alert('এই সময়ের মধ্যে কোনো কালেকশন পাওয়া যায়নি।'); return; }
             const csvRows = [['ক্রম', 'তারিখ', 'রুট', 'রিটেইলার (ট্রেডার্স)', 'ব্যক্তির নাম', 'টাকা', 'নোট']];
@@ -8987,11 +8998,6 @@ function renderStockMultiProductList() {
             }
         }
 
-        function filterDueReportTable() {
-            const query = document.getElementById('dueReportSearchInput').value;
-            renderCustomerDueReport(query);
-        }
-
         function openStockReportModal() {
             if (!checkConnectionOrAlert()) return;
             document.getElementById('stockReportAsOfDate').value = getLocalISODate();
@@ -9043,6 +9049,14 @@ function renderStockMultiProductList() {
             buildStockReportWindow(stockList, asOfISO, isToday);
         }
 
+        function openPrintReportWindow() {
+            const reportWindow = window.open('', '_blank');
+            if (!reportWindow) {
+                alert('ব্রাউজার প্রিন্টের ট্যাব আটকে দিয়েছে। এই সাইটের পপ-আপের অনুমতি দিয়ে আবার চেষ্টা করুন।');
+            }
+            return reportWindow;
+        }
+
         function buildStockReportWindow(stockList, asOfISO, isToday) {
             const dateLabel = isToday ? getSystemDateString() : isoToSystemDate(asOfISO);
             const titleSuffix = isToday ? '' : ' (আনুমানিক, তারিখ পর্যন্ত)';
@@ -9091,7 +9105,8 @@ function renderStockMultiProductList() {
             const csvContent = '\uFEFF' + csvRowsWithHeader.map(row => row.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
             const csvBase64 = btoa(unescape(encodeURIComponent(csvContent)));
 
-            const w = window.open('', '_blank');
+            const w = openPrintReportWindow();
+            if (!w) return;
             w.document.write(`<html lang="bn"><head><meta charset="UTF-8"><title>স্টক রিপোর্ট</title>
             <style>body{font-family:Arial,sans-serif;padding:25px}h2{text-align:center}table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:8px}th{background:#eee}.total{font-weight:bold;text-align:right;margin-top:15px}.report-actions{text-align:center;margin-bottom:18px;}.report-actions button{padding:9px 20px;margin:0 6px;border:none;border-radius:6px;font-size:14px;cursor:pointer;}#printBtn{background:#333;color:#fff;}#downloadStockCsvBtn{background:#1b7a3f;color:#fff;}</style>
             </head>
@@ -10982,12 +10997,9 @@ function renderStockMultiProductList() {
         }
 
     
-        // "তারিখ থেকে" পরিবর্তন হলে, যদি ব্যবহারকারী নিজে থেকে "তারিখ পর্যন্ত" আলাদা করে না বদলে থাকেন,
-        // তাহলে দুটোতেই একই তারিখ বসিয়ে দেওয়া হয় — এতে একটামাত্র তারিখ সিলেক্ট করলেই সেদিনের লেনদেন দেখা যায়
-        let ledgerLastAutoSyncedDate = '';
-        function onLedgerFromDateChange() {
-            // [বদল] আগে "তারিখ থেকে" বদলালে "তারিখ পর্যন্ত"-ও নিজে থেকে একই তারিখ হয়ে যেত।
-            // এখন দুটো তারিখ পুরোপুরি আলাদা — একটা বদলালে অন্যটা বদলায় না।
+        function clearCustomerLedgerResult() {
+            window._ledgerExport = null;
+            document.getElementById('ledgerResult').textContent = '';
         }
         // লেজারের ইনভয়েস নম্বরে ক্লিক করলে সেই ইনভয়েসের মেমো (ভিউ) খোলে
         function viewLedgerInvoice(id) {
@@ -10998,9 +11010,9 @@ function renderStockMultiProductList() {
         function showFullCustomerLedgerHistory() {
             document.getElementById('ledgerFromDate').value = '';
             document.getElementById('ledgerToDate').value = '';
-            ledgerLastAutoSyncedDate = '';
             showCustomerLedger();
         }
+        const LEDGER_PERIOD_TOTALS_LABEL = 'এই সময়সীমার সব লেনদেনের হিসাব';
         function ledgerRangeLabel(from, to) {
             if (from && to) return from === to ? from : `${from} থেকে ${to}`;
             if (from) return `${from} থেকে এখন পর্যন্ত`;
@@ -11015,12 +11027,11 @@ function renderStockMultiProductList() {
             const today = getLocalISODate();
             document.getElementById('ledgerFromDate').value = today;
             document.getElementById('ledgerToDate').value = today;
-            ledgerLastAutoSyncedDate = today;
             const rs=document.getElementById('ledgerRouteSelect');
             rs.innerHTML='<option value="">-- রুট নির্বাচন করুন --</option>';
             routes.forEach(r=>rs.innerHTML += `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`);
             document.getElementById('ledgerRetailerSelect').innerHTML='<option value="">-- প্রথমে রুট নির্বাচন করুন --</option>';
-            document.getElementById('ledgerResult').innerHTML='';
+            clearCustomerLedgerResult();
             resetLedgerTypeFilter();
         }
 
@@ -11047,7 +11058,6 @@ function renderStockMultiProductList() {
             // তারিখ ফাঁকা রাখা হচ্ছে যাতে সম্পূর্ণ ইতিহাস (শুরু থেকে এখন পর্যন্ত) দেখা যায়
             document.getElementById('ledgerFromDate').value = '';
             document.getElementById('ledgerToDate').value = '';
-            ledgerLastAutoSyncedDate = '';
 
             const rs = document.getElementById('ledgerRouteSelect');
             rs.innerHTML = '<option value="">-- রুট নির্বাচন করুন --</option>';
@@ -11062,6 +11072,7 @@ function renderStockMultiProductList() {
         }
 
         function loadLedgerRetailers() {
+            clearCustomerLedgerResult();
             const route=document.getElementById('ledgerRouteSelect').value;
             const rs=document.getElementById('ledgerRetailerSelect');
             rs.innerHTML='<option value="">-- রিটেইলার নির্বাচন করুন --</option>';
@@ -11073,6 +11084,7 @@ function renderStockMultiProductList() {
             });
         }
         function showCustomerLedger() {
+            clearCustomerLedgerResult();
             const from=document.getElementById('ledgerFromDate').value;
             const to=document.getElementById('ledgerToDate').value;
             const idx=document.getElementById('ledgerRetailerSelect').value;
@@ -11165,6 +11177,10 @@ function renderStockMultiProductList() {
 
             const closingBalance=running;
             const rangeLabel = ledgerRangeLabel(from, to);
+            const balanceAsOfISO = to || all.reduce((latest, transaction) => {
+                const date = toLocalISODate(parseBanglaOrISODate(transaction.date));
+                return date > latest ? date : latest;
+            }, '') || getLocalISODate();
 
             // বকেয়ার বয়স — সর্বশেষ কবে কালেকশন হয়েছে সেখান থেকে আজ পর্যন্ত
             // কতদিন পার হয়েছে (শুধু বর্তমান বাকি থাকলেই দেখানো হয়)
@@ -11180,7 +11196,7 @@ function renderStockMultiProductList() {
             }
 
             document.getElementById('ledgerResult').innerHTML=`
-              <div style="font-weight:bold;margin-bottom:8px;">${escapeHtml(displayTraderName(ret.trader))}${ret.name ? ` (${escapeHtml(ret.name)})` : ''} | ${rangeLabel} | মোট লেনদেন: ${visibleRows.length}টি${typeFilter ? ` | ফিল্টার: ${escapeHtml(typeFilter)}` : ''}</div>
+              <div style="font-weight:bold;margin-bottom:8px;">${escapeHtml(displayTraderName(ret.trader))}${ret.name ? ` (${escapeHtml(ret.name)})` : ''} | ${rangeLabel} | দেখানো লেনদেন: ${visibleRows.length}টি${typeFilter ? ` | ফিল্টার: ${escapeHtml(typeFilter)}` : ''}</div>
               <div class="ledger-table-wrap"><table class="data-table" id="ledgerResultTable">
                 <thead><tr>
                     <th>ক্রম</th><th>তারিখ</th><th>লেনদেন</th><th>রেফারেন্স</th>
@@ -11188,7 +11204,8 @@ function renderStockMultiProductList() {
                 </tr></thead>
                 <tbody>${html}</tbody>
               </table></div>
-              <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px;">
+              <h4 style="margin:12px 0 8px;">${LEDGER_PERIOD_TOTALS_LABEL}</h4>
+              <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
                 <div style="padding:9px;background:#f5f5f5;"><b>শুরুর বাকি:</b> ${formatMoney(openingBalance)}</div>
                 <div style="padding:9px;background:#f5f5f5;"><b>শেষ বাকি:</b> ${formatMoney(closingBalance)}</div>
                 <div style="padding:9px;background:#f5f5f5;"><b>মোট সেলস:</b> ${formatMoney(totalSales)}</div>
@@ -11200,7 +11217,7 @@ function renderStockMultiProductList() {
               </div>
               <button class="btn-submit" style="margin-top:10px;background:#4a6c82;" onclick="downloadLedgerCSV()">লেজার ডাউনলোড (CSV)</button>
               <button class="btn-submit" style="margin-top:10px;background:#1b7a3f;" onclick="downloadLedgerExcel()">লেজার ডাউনলোড (Excel)</button>`;
-            window._ledgerExport={ret,from,to,rangeLabel,rows,exportRows,visibleRows,openingBalance,closingBalance,totalSales,totalCreditSales,totalCashSales,totalCollection,totalCashDeposit,typeFilter,html,lastCollectionDate};
+            window._ledgerExport={ret,from,to,rangeLabel,balanceAsOfISO,rows,exportRows,visibleRows,openingBalance,closingBalance,totalSales,totalCreditSales,totalCashSales,totalCollection,totalCashDeposit,typeFilter,html,lastCollectionDate};
         }
 
         // কাস্টমারের লেজার একটা নতুন ট্যাবে প্রিন্ট-উপযোগী স্টেটমেন্ট আকারে
@@ -11210,7 +11227,8 @@ function renderStockMultiProductList() {
         function printCustomerLedger() {
             const x = window._ledgerExport;
             if (!x || !x.html) { alert('আগে "লেজার দেখুন" বাটনে ক্লিক করে লেজার লোড করুন।'); return; }
-            const w = window.open('', '_blank');
+            const w = openPrintReportWindow();
+            if (!w) return;
             w.document.write(`<html lang="bn"><head><meta charset="UTF-8"><title>কাস্টমার লেজার - ${escapeHtml(displayTraderName(x.ret.trader))}</title>
             <style>
                 body{font-family:'Nirmala UI','SolaimanLipi',Arial,sans-serif;padding:25px;}
@@ -11241,7 +11259,7 @@ function renderStockMultiProductList() {
             <body>
             <div class="report-actions"><button id="printBtn">প্রিন্ট করুন</button></div>
             <h2>মেসার্স ধুনট সিড এন্ড এগ্রো ট্রেডার্স</h2>
-            <div class="sub">কাস্টমার লেজার — ${escapeHtml(displayTraderName(x.ret.trader))} (${escapeHtml(x.ret.name || '')}) | ${escapeHtml(x.rangeLabel)}</div>
+            <div class="sub">কাস্টমার লেজার — ${escapeHtml(displayTraderName(x.ret.trader))} (${escapeHtml(x.ret.name || '')}) | ${escapeHtml(x.rangeLabel)}${x.typeFilter ? ` | ফিল্টার: ${escapeHtml(x.typeFilter)}` : ''}</div>
             <table>
                 <thead><tr>
                     <th>ক্রম</th><th>তারিখ</th><th>লেনদেন</th><th>রেফারেন্স</th>
@@ -11249,6 +11267,7 @@ function renderStockMultiProductList() {
                 </tr></thead>
                 <tbody>${x.html.replace(/<td[^>]*>\s*<button class="btn-action btn-edit"[\s\S]*?<\/td>/g, '')}</tbody>
             </table>
+            <h3>${LEDGER_PERIOD_TOTALS_LABEL}</h3>
             <div class="summary">
                 <div><b>শুরুর বাকি:</b> ${formatMoney(x.openingBalance)}</div>
                 <div><b>শেষ বাকি:</b> ${formatMoney(x.closingBalance)}</div>
@@ -11262,6 +11281,42 @@ function renderStockMultiProductList() {
             w.document.close();
         }
 
+        const LEDGER_EXPORT_COLUMNS = ['ক্রম','তারিখ','লেনদেন','রেফারেন্স','মোট সেলস','ক্রেডিট/বাকি','কালেকশন','ক্যাশ জমা','ব্যালেন্স'];
+
+        function getLedgerExportRows(ledger) {
+            const exportRows = ledger.exportRows || ledger.rows.map(row => ({ ...row, ledgerBalance: 0 }));
+            const selectedRows = ledger.typeFilter ? exportRows.filter(row => row.type === ledger.typeFilter) : exportRows;
+            let selectedSales = 0;
+            let selectedCreditSales = 0;
+            let selectedCashSales = 0;
+            let selectedCollection = 0;
+            let selectedCashDeposit = 0;
+            const rows = selectedRows.map((row, index) => {
+                selectedSales += row.sales || 0;
+                if (row.transactionType === 'invoice' && row.type === 'ক্রেডিট ইনভয়েস') selectedCreditSales += row.sales || 0;
+                if (row.transactionType === 'invoice' && row.type === 'ক্যাশ ইনভয়েস') selectedCashSales += row.sales || 0;
+                selectedCollection += row.collection || 0;
+                selectedCashDeposit += row.cashDepositAmount || 0;
+                return [index + 1, row.date, row.type, row.ref, row.sales, row.credit, row.collection, row.cashDepositAmount || 0, row.ledgerBalance];
+            });
+            const totalsScope = ledger.typeFilter
+                ? `ফিল্টারে দেখানো লেনদেন (${ledger.typeFilter})`
+                : LEDGER_PERIOD_TOTALS_LABEL;
+            rows.push(
+                [],
+                ['মোট অঙ্কের পরিধি', totalsScope],
+                ['শুরুর বাকি, শেষ বাকি ও চলতি ব্যালেন্স', 'সব ধরনের লেনদেন ধরে'],
+                ['শুরুর বাকি', ledger.openingBalance],
+                ['মোট সেলস', selectedSales],
+                ['মোট ক্রেডিট সেলস', selectedCreditSales],
+                ['মোট ক্যাশ সেলস', selectedCashSales],
+                ['মোট কালেকশন', selectedCollection],
+                ['মোট ক্যাশ জমা', selectedCashDeposit],
+                ['শেষ বাকি', ledger.closingBalance]
+            );
+            return rows;
+        }
+
         function downloadLedgerCSV(){
             const x=window._ledgerExport;
             if(!x) return;
@@ -11270,27 +11325,9 @@ function renderStockMultiProductList() {
                 ['রিটেইলার',displayTraderName(x.ret.trader)],
                 ['তারিখ',x.rangeLabel],
                 [],
-                ['ক্রম','তারিখ','লেনদেন','রেফারেন্স','মোট সেলস','ক্রেডিট/বাকি','কালেকশন','ক্যাশ জমা','ব্যালেন্স']
+                LEDGER_EXPORT_COLUMNS,
+                ...getLedgerExportRows(x)
             ];
-            const exportRows = x.exportRows || x.rows.map(r => ({...r, ledgerBalance: 0}));
-            const selectedRows = x.typeFilter ? exportRows.filter(r => r.type === x.typeFilter) : exportRows;
-            let selectedSales=0,selectedCreditSales=0,selectedCashSales=0,selectedCollection=0,selectedCashDeposit=0;
-            selectedRows.forEach((r,i)=>{
-                selectedSales += r.sales || 0;
-                if(r.transactionType==='invoice' && r.type==='ক্রেডিট ইনভয়েস') selectedCreditSales += r.sales || 0;
-                if(r.transactionType==='invoice' && r.type==='ক্যাশ ইনভয়েস') selectedCashSales += r.sales || 0;
-                selectedCollection += r.collection || 0;
-                selectedCashDeposit += r.cashDepositAmount || 0;
-                lines.push([i+1,r.date,r.type,r.ref,r.sales,r.credit,r.collection,(r.cashDepositAmount||0),r.ledgerBalance]);
-            });
-            lines.push([]);
-            lines.push(['শুরুর বাকি',x.openingBalance]);
-            lines.push(['মোট সেলস',selectedSales]);
-            lines.push(['মোট ক্রেডিট সেলস',selectedCreditSales]);
-            lines.push(['মোট ক্যাশ সেলস',selectedCashSales]);
-            lines.push(['মোট কালেকশন',selectedCollection]);
-            lines.push(['মোট ক্যাশ জমা',selectedCashDeposit]);
-            lines.push(['শেষ বাকি',x.closingBalance]);
             const csv='\uFEFF'+lines.map(row=>row.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n');
             const a=document.createElement('a');
             a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}));
@@ -11305,28 +11342,9 @@ function renderStockMultiProductList() {
         async function downloadLedgerExcel(){
             const x=window._ledgerExport;
             if(!x) return;
-            const headers=['ক্রম','তারিখ','লেনদেন','রেফারেন্স','মোট সেলস','ক্রেডিট/বাকি','কালেকশন','ক্যাশ জমা','ব্যালেন্স'];
-            const exportRows = x.exportRows || x.rows.map(r => ({...r, ledgerBalance: 0}));
-            const selectedRows = x.typeFilter ? exportRows.filter(r => r.type === x.typeFilter) : exportRows;
-            let selectedSales=0,selectedCreditSales=0,selectedCashSales=0,selectedCollection=0,selectedCashDeposit=0;
-            const rows=selectedRows.map((r,i)=>{
-                selectedSales += r.sales || 0;
-                if(r.transactionType==='invoice' && r.type==='ক্রেডিট ইনভয়েস') selectedCreditSales += r.sales || 0;
-                if(r.transactionType==='invoice' && r.type==='ক্যাশ ইনভয়েস') selectedCashSales += r.sales || 0;
-                selectedCollection += r.collection || 0;
-                selectedCashDeposit += r.cashDepositAmount || 0;
-                return [i+1,r.date,r.type,r.ref,r.sales,r.credit,r.collection,(r.cashDepositAmount||0),r.ledgerBalance];
-            });
-            rows.push([]);
-            rows.push(['শুরুর বাকি',x.openingBalance]);
-            rows.push(['মোট সেলস',selectedSales]);
-            rows.push(['মোট ক্রেডিট সেলস',selectedCreditSales]);
-            rows.push(['মোট ক্যাশ সেলস',selectedCashSales]);
-            rows.push(['মোট কালেকশন',selectedCollection]);
-            rows.push(['মোট ক্যাশ জমা',selectedCashDeposit]);
-            rows.push(['শেষ বাকি',x.closingBalance]);
+            const rows = getLedgerExportRows(x);
             const filename=`customer-ledger-${x.ret.trader}-${x.from||'start'}-${x.to||'now'}.xlsx`;
-            await downloadPivotReadyExcel('কাস্টমার লেজার', filename, headers, rows, rows);
+            await downloadPivotReadyExcel('কাস্টমার লেজার', filename, LEDGER_EXPORT_COLUMNS, rows, rows);
         }
 
         function openCollectionModal(){
@@ -11569,23 +11587,18 @@ function renderStockMultiProductList() {
             window.location.href = `sms:${dialNumber}?body=${encodeURIComponent(message)}`;
         }
 
-        // কাস্টমার লেজার থেকে সরাসরি "তাগাদা" (বাকি পরিশোধের অনুরোধ) SMS —
-        // sendCollectionSms()-এর মতোই ফোনের নিজের SMS অ্যাপ খুলে বার্তা আগে
-        // থেকে লিখে দেয়, শুধু "সেন্ড" চাপলেই পাঠানো হয়ে যাবে। লেজারে দেখানো
-        // সর্বশেষ বাকি (closingBalance) ব্যবহার করা হয় — যা লাইভ হিসাব থেকেই
-        // আসে, তাই সবসময় হালনাগাদ।
+        // তাগাদার খসড়ায় খোলা লেজারের শেষ বাকি ও সেই হিসাবের শেষ তারিখ ব্যবহার করি।
         function sendLedgerReminderSms() {
             const x = window._ledgerExport;
             if (!x || !x.ret) { alert('আগে "লেজার দেখুন" বাটনে ক্লিক করে লেজার লোড করুন।'); return; }
             const ret = x.ret;
             if (!ret.mobile) { alert('এই রিটেইলারের মোবাইল নম্বর সেভ করা নেই।'); return; }
             const traderName = displayTraderName(ret.trader || '');
-            const todayLabel = getSystemDateString();
+            const balanceDate = isoToSystemDate(x.balanceAsOfISO);
             const dueAmount = Math.round(Number(x.closingBalance || 0) || 0);
             const message = `${traderName}\n` +
-                `তারিখ: ${todayLabel}\n` +
-                `আপনার সর্বমোট বাকি: ${toBanglaNumber(dueAmount.toLocaleString('en-US'))} ৳\n` +
-                `পরিবেশক: সিনজেনটা, ধুনট, বগুড়া`;
+                `${balanceDate} পর্যন্ত আপনার সর্বমোট বাকি ${toBanglaNumber(dueAmount.toLocaleString('en-US'))} ৳\n` +
+                `পরিবেশক সিনজেনটা, ধুনট, বগুড়া`;
             const mobileDigits = String(ret.mobile).trim()
                 .replace(/[০-৯]/g, d => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
                 .replace(/\D/g, '');
@@ -12920,10 +12933,10 @@ function renderStockMultiProductList() {
         <div class="modal-header"><h3>কাস্টমারের লেজার</h3><span class="close-btn" onclick="closeModal('customerLedgerModal')">×</span></div>
         <div id="ledgerFilterSection">
         <div class="report-form-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div class="form-group"><label>তারিখ থেকে</label><input type="date" id="ledgerFromDate"></div>
-          <div class="form-group"><label>তারিখ পর্যন্ত</label><input type="date" id="ledgerToDate"></div>
+          <div class="form-group"><label>তারিখ থেকে</label><input type="date" id="ledgerFromDate" oninput="clearCustomerLedgerResult()"></div>
+          <div class="form-group"><label>তারিখ পর্যন্ত</label><input type="date" id="ledgerToDate" oninput="clearCustomerLedgerResult()"></div>
           <div class="form-group"><label>রুট</label><select id="ledgerRouteSelect" onchange="loadLedgerRetailers()"></select></div>
-          <div class="form-group"><label>রিটেইলার</label><select id="ledgerRetailerSelect"></select></div>
+          <div class="form-group"><label>রিটেইলার</label><select id="ledgerRetailerSelect" onchange="clearCustomerLedgerResult()"></select></div>
           <div class="form-group"><label>লেনদেনের ধরন</label>
             <select id="ledgerTypeFilter" onchange="showCustomerLedger()">
               <option value="">-- সব লেনদেন --</option>
@@ -12934,7 +12947,7 @@ function renderStockMultiProductList() {
             </select>
           </div>
         </div>
-        <div style="font-size:12px;color:#666;margin-top:6px;">একটামাত্র তারিখ দেখতে শুধু "তারিখ থেকে" পরিবর্তন করুন — "তারিখ পর্যন্ত" নিজে থেকেই একই তারিখ হয়ে যাবে। রেঞ্জ দেখতে "তারিখ পর্যন্ত" আলাদা করে বদলে দিন।</div>
+        <div style="font-size:12px;color:#666;margin-top:6px;">এক দিনের হিসাব দেখতে দুই ঘরে একই তারিখ দিন। ফিল্টার বদলালে <strong>লেজার দেখুন</strong> চাপুন।</div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">
           <button class="btn-submit" onclick="showCustomerLedger()">লেজার দেখুন</button>
           <button class="btn-submit" style="background:#4a6c82;" onclick="showFullCustomerLedgerHistory()">সম্পূর্ণ ইতিহাস দেখুন (সব তারিখ)</button>
