@@ -844,6 +844,9 @@ body.edit-modal-open { overflow: hidden !important; }
   .edit-popup-top h3 { color:#fff; margin:0; font-size:21px; }
   .edit-popup-top p { color:#d9e9df; margin-top:3px; font-size:13px; }
   .edit-popup-top .close-btn { color:#fff; background:rgba(255,255,255,.1); }
+        .ue-top-action { margin-bottom: 14px; padding: 10px 12px; background: #eef4fb; border: 1px solid #c9daf0; border-radius: 12px; }
+        .ue-transfer-btn { width: 100%; padding: 11px 14px; border: 0; border-radius: 10px; background: #3f74d6; color: #fff; font-weight: 700; font-family: inherit; font-size: 15px; cursor: pointer; }
+        .ue-top-hint { margin-top: 6px; font-size: 12px; color: #4a5a70; line-height: 1.5; }
   .edit-popup-body { padding:22px; }
   .edit-popup-actions { display:flex; justify-content:flex-end; gap:10px; padding-top:8px; }
   .popup-btn { min-width:110px; min-height:42px; border:0; border-radius:10px; padding:9px 16px; font-weight:bold; font-size:15px; cursor:pointer; transition:.2s; }
@@ -4704,7 +4707,10 @@ body.edit-modal-open { overflow: hidden !important; }
             document.getElementById('universalEditSaveBtn').textContent = config.submitLabel || '✓ আপডেট করুন';
             document.getElementById('universalEditError').classList.remove('show');
             document.getElementById('universalEditError').textContent = '';
-            document.getElementById('universalEditFields').innerHTML = (config.fields || []).map(field => {
+            const topActionHtml = config.topAction
+                ? `<div class="ue-top-action"><button type="button" class="ue-transfer-btn" onclick="universalEditTopAction()">${escapeEditValue(config.topAction.label)}</button>${config.topAction.hint ? `<div class="ue-top-hint">${escapeEditValue(config.topAction.hint)}</div>` : ''}</div>`
+                : '';
+            document.getElementById('universalEditFields').innerHTML = topActionHtml + (config.fields || []).map(field => {
                 const value = escapeEditValue(field.value);
                 const required = field.required ? 'required' : '';
                 const min = field.min !== undefined ? `min="${field.min}"` : '';
@@ -4724,6 +4730,12 @@ body.edit-modal-open { overflow: hidden !important; }
             document.body.classList.add('edit-modal-open');
             modal.scrollTop = 0;
             requestAnimationFrame(() => modal.querySelector('input')?.focus());
+        }
+
+        // এডিট পপ-আপের উপরের অতিরিক্ত বাটন (যেমন "কালেকশন বদলান") চাপলে এটা চলে
+        function universalEditTopAction() {
+            const action = universalEditContext && universalEditContext.topAction;
+            if (action && typeof action.onClick === 'function') action.onClick();
         }
 
         function closeUniversalEditModal() {
@@ -12035,10 +12047,10 @@ function renderStockMultiProductList() {
             if ((row.transactionType !== 'collection' && row.transactionType !== 'collection_v2') ||
                 !row.id || !retailer.id) return '';
             const args = [row.transactionType, row.id, retailer.id].map(jsArg).join(',');
-            const change = `<button class="btn-action btn-view" onclick="openCollectionTransfer(${args})">রিটেইলার বদলান</button>`;
+            // [বদল] "রিটেইলার বদলান" বাটনটা এখন সারিতে নেই — কালেকশনের এডিট পপ-আপের উপরে "কালেকশন বদলান" নামে আছে।
             const history = row.hasTransferHistory
                 ? `<button class="btn-action btn-view" onclick="showCollectionTransferHistory(${args})">সংশোধনের ইতিহাস</button>` : '';
-            return change + history;
+            return history;
         }
 
         function editLedgerTransaction(type, id) {
@@ -12066,6 +12078,11 @@ function renderStockMultiProductList() {
                     {name:'note', label:'নোট (ঐচ্ছিক)', type:'text', value:opening.note}
                 ],
                 successMessage: 'কালেকশনের তথ্য সেভ হয়েছে।',
+                ...(retailer.id ? { topAction: {
+                    label: 'কালেকশন বদলান',
+                    hint: 'ভুল রিটেইলারের নামে জমা হলে এখান থেকে সঠিক রিটেইলার বেছে নিন। বাকি যাচাই করে দেখানো হবে।',
+                    onClick: () => openCollectionTransfer(type, id, retailer.id)
+                } } : {}),
                 async onSave(values) {
                     const amount = Number(values.amount);
                     if (!isValidHalkhataDate(values.date) || !Number.isFinite(amount) || amount <= 0) {
