@@ -3180,9 +3180,11 @@ body.edit-modal-open { overflow: hidden !important; }
                     if (archiveViewUpdated) {
                         renderTodayInvoices();
                         renderSavedInvoices();
-                        refreshOpenLedgerIfVisible();
                     }
-                    if (!reuseCore || archiveViewUpdated) refreshSalesAnalysisIfOpen();
+                    if (!reuseCore || archiveViewUpdated) {
+                        refreshOpenLedgerIfVisible();
+                        refreshSalesAnalysisIfOpen();
+                    }
                     updateConnectionIndicator(navigator.onLine && isConnectedToDB,
                         (navigator.onLine && isConnectedToDB) ? "অনলাইনে সংযুক্ত" : "অফলাইন");
                 }, (error) => {
@@ -4699,6 +4701,7 @@ body.edit-modal-open { overflow: hidden !important; }
             universalEditContext = config;
             document.getElementById('universalEditTitle').textContent = config.title || 'তথ্য এডিট করুন';
             document.getElementById('universalEditSubtitle').textContent = config.subtitle || 'পরিবর্তন করে আপডেট বাটনে চাপ দিন';
+            document.getElementById('universalEditSaveBtn').textContent = config.submitLabel || '✓ আপডেট করুন';
             document.getElementById('universalEditError').classList.remove('show');
             document.getElementById('universalEditError').textContent = '';
             document.getElementById('universalEditFields').innerHTML = (config.fields || []).map(field => {
@@ -7288,6 +7291,7 @@ body.edit-modal-open { overflow: hidden !important; }
                                 <div style="font-size:12px; color:#777;">তারিখ: ${escapeHtml(req.date || '')} | পাঠিয়েছেন: ${escapeHtml(req.srName || 'এসপিও')} | ${statusLabel}</div>
                                 <div style="font-size:13px;margin-top:4px;">অনুরোধের অঙ্ক ${Number(req.amount || 0).toLocaleString('en-US')} ৳</div>
                                 ${approved ? `<div style="font-size:13px;">${escapeHtml(approved)}</div>` : ''}
+                                ${req.approvedRetailer ? `<div style="font-size:13px;">লেজারের রিটেইলার ${escapeHtml(collectionTransferLabel(req.approvedRetailer))}</div>` : ''}
                             </div>
                             <button class="btn-action btn-delete" onclick="deleteOnlineCollectionEntry(${jsArg(req.id)})">🗑️ মুছে ফেলুন</button>
                         </div>`;
@@ -11722,7 +11726,8 @@ function renderStockMultiProductList() {
                     cashDepositAmount: 0,
                     balanceEffect: -amount,
                     transactionType: 'collection',
-                    id: c.id
+                    id: c.id,
+                    hasTransferHistory: Array.isArray(c.retailerTransferHistory) && c.retailerTransferHistory.length > 0
                 });
             });
             // নতুন (আলাদা কালেকশনে সেভ হওয়া) কালেকশন এন্ট্রিগুলোও লেজারে
@@ -11741,7 +11746,8 @@ function renderStockMultiProductList() {
                     cashDepositAmount: 0,
                     balanceEffect: -amount,
                     transactionType: 'collection_v2',
-                    id: c.id
+                    id: c.id,
+                    hasTransferHistory: Array.isArray(c.retailerTransferHistory) && c.retailerTransferHistory.length > 0
                 });
             });
             return rows;
@@ -11769,6 +11775,270 @@ function renderStockMultiProductList() {
 
         function formatMoney(v) {
             return (Number(v || 0) || 0).toLocaleString('en-US') + ' ৳';
+        }
+
+        const collectionTransferMessages = new Map([
+            ['__TRANSFER_DUPLICATE__', 'একই আইডির একাধিক কালেকশন পাওয়া গেছে। রেকর্ডগুলো মিলিয়ে আগে কোনটি আসল তা নিশ্চিত করুন।'],
+            ['__TRANSFER_SHADOW_MISMATCH__', 'পুরোনো ও আলাদা কালেকশন রেকর্ডে তারিখ বা টাকার অঙ্ক মিলছে না। আগে রেকর্ড দুটি যাচাই করুন।'],
+            ['__TRANSFER_LINKED_INVOICE__', 'এই আদায়টি একটি ইনভয়েসের সঙ্গে যুক্ত। ইনভয়েস ও আদায় একসঙ্গে যাচাই করে সংশোধন করতে হবে।'],
+            ['__TRANSFER_REQUEST_CONFLICT__', 'SPO রিকোয়েস্টের সঙ্গে কালেকশনটির যোগসূত্র মেলেনি। আগে অনুমোদনের রেকর্ড যাচাই করুন।'],
+            ['__TRANSFER_HISTORY_INVALID__', 'সংশোধনের আগের ইতিহাস যাচাই করা যায়নি।'],
+            ['__TRANSFER_ID_INVALID__', 'কালেকশনটির নির্ভরযোগ্য আইডি পাওয়া যায়নি।'],
+            ['__TRANSFER_AUTH__', 'রিটেইলার বদলাতে অ্যাডমিন অ্যাকাউন্ট ব্যবহার করুন।']
+        ]);
+
+        function collectionTransferShop(retailer) {
+            return {
+                retailerId: retailer.id,
+                route: retailer.route || '',
+                retailerTrader: retailer.trader || '',
+                retailerName: retailer.name || ''
+            };
+        }
+
+        function collectionTransferLabel(shop) {
+            const trader = displayTraderName(shop?.retailerTrader);
+            const name = String(shop?.retailerName || '').trim();
+            return [shop?.route, trader, name && name !== trader ? name : ''].filter(Boolean).join(' · ') || 'রিটেইলার';
+        }
+
+        function findCollectionTransferRow(type, id, ownerId) {
+            if ((type !== 'collection' && type !== 'collection_v2') || !String(id ?? '').trim()) return null;
+            const owners = retailers.filter(retailer => String(retailer.id) === String(ownerId));
+            if (owners.length !== 1) return null;
+            const owner = owners[0];
+            const separate = type === 'collection_v2';
+            const matches = (separate ? getRetailerCollectionsV2(owner) : getEmbeddedCollections(owner))
+                .filter(row => String(row.id) === String(id));
+            return matches.length === 1 ? { owner, row: matches[0], separate } : null;
+        }
+
+        function legacyCollectionLocations(list, id) {
+            const locations = [];
+            for (const owner of list) {
+                for (const holder of getRetailerSourceRecords(owner)) {
+                    if (!Array.isArray(holder.collections)) continue;
+                    holder.collections.forEach((row, index) => {
+                        if (row && String(row.id ?? '') === id) locations.push({ owner, holder, index, row });
+                    });
+                }
+            }
+            return locations;
+        }
+
+        function sameTransferPayment(first, second) {
+            return Boolean(first && second && first.date === second.date && Number(first.amount) === Number(second.amount));
+        }
+
+        function moveLegacyCollection(list, location, target, mirror) {
+            const rows = location.holder.collections.slice();
+            rows.splice(location.index, 1);
+            const holder = { ...location.holder, collections: rows };
+            return list.map(owner => {
+                if (owner === location.owner) {
+                    return owner === location.holder ? holder : {
+                        ...owner,
+                        mergedRetailers: owner.mergedRetailers.map(row => row === location.holder ? holder : row)
+                    };
+                }
+                if (mirror && String(owner.id) === String(target.retailerId)) {
+                    return { ...owner, collections: [...(owner.collections || []), { ...location.row, ...target }] };
+                }
+                return owner;
+            });
+        }
+
+        async function prepareCollectionTransfer(selection, targetId) {
+            const sourceId = String(selection.owner.id);
+            if (!targetId || sourceId === targetId) throw new Error('সঠিক অন্য রিটেইলার নির্বাচন করুন।');
+            const [source, target] = await Promise.all([
+                getServerLedgerForRetailer(sourceId),
+                getServerLedgerForRetailer(targetId)
+            ]);
+            if (String(source.retailer.id) !== sourceId || String(target.retailer.id) !== targetId) {
+                throw new Error('__RETAILER_CHANGED__');
+            }
+            if (Number(source.core.ledgerRevision || 0) !== Number(target.core.ledgerRevision || 0) ||
+                getCoreDataHash(source.core) !== getCoreDataHash(target.core)) {
+                throw new Error('__LEDGER_CHANGED__');
+            }
+            if (source.unknownOpening || target.unknownOpening) throw new Error('__OPENING_UNRECONCILED__');
+            if (!Number.isFinite(source.balance) || !Number.isFinite(target.balance)) {
+                throw new Error('দুই দোকানের বর্তমান বাকি যাচাই করা যায়নি।');
+            }
+
+            const id = String(selection.row.id);
+            const docId = getInvoiceDocumentId(selection.row.firestoreId || selection.row.id);
+            if (!docId) throw new Error('__TRANSFER_ID_INVALID__');
+            const ref = db.collection('retailer_collections').doc(docId);
+            const locations = legacyCollectionLocations(source.core.retailers, id);
+            if (locations.length > 1 || (locations[0] && String(locations[0].owner.id) !== sourceId) ||
+                target.separate.some(row => String(row.id) === id)) {
+                throw new Error('__TRANSFER_DUPLICATE__');
+            }
+            const legacy = locations[0];
+            let entry;
+            if (selection.separate) {
+                entry = source.collectionDocs.get(docId);
+                const matching = source.separate.filter(row => String(row.id) === id);
+                if (!entry || String(entry.id || docId) !== id || matching.length !== 1 ||
+                    source.lookup.match(entry.retailerId, entry.route, entry.retailerTrader, true) !== source.retailer) {
+                    throw new Error('__COLLECTION_CHANGED__');
+                }
+                // একই আদায়ের পুরোনো ছায়া থাকলে সেটিও সঠিক দোকানে নিয়ে যাই।
+                if (legacy && !sameTransferPayment(legacy.row, entry)) throw new Error('__TRANSFER_SHADOW_MISMATCH__');
+                if (legacy && target.retailer.collections != null && !Array.isArray(target.retailer.collections)) {
+                    throw new Error('__COLLECTION_CHANGED__');
+                }
+            } else {
+                entry = legacy?.row;
+                if (!entry || source.separate.some(row => String(row.id) === id)) throw new Error('__COLLECTION_CHANGED__');
+            }
+            if (!sameTransferPayment(entry, selection.row)) throw new Error('__COLLECTION_CHANGED__');
+            if (entry.linkedInvoiceId || entry.invoiceId || source.sales.some(invoice => String(invoice.linkedCollectionId ?? '') === id)) {
+                throw new Error('__TRANSFER_LINKED_INVOICE__');
+            }
+            if (entry.retailerTransferHistory != null && !Array.isArray(entry.retailerTransferHistory)) {
+                throw new Error('__TRANSFER_HISTORY_INVALID__');
+            }
+            const amount = Number(entry.amount);
+            if (!Number.isFinite(amount) || amount <= 0) throw new Error('কালেকশনের টাকার অঙ্ক যাচাই করা যায়নি।');
+            if (amount > target.balance + 1e-8) {
+                throw new Error('সঠিক রিটেইলারের বর্তমান বাকি ' + formatMoney(Math.max(0, target.balance)) + '। আদায়ের অঙ্ক এর চেয়ে বেশি।');
+            }
+            const requestId = getInvoiceDocumentId(entry.onlineRequestId ||
+                (id.startsWith('RCOL_REQ_') ? id.slice('RCOL_REQ_'.length) : ''));
+            const requestRef = requestId ? db.collection('online_collections').doc(requestId) : null;
+            return { source, target, ref, legacy, separate: selection.separate, entry, id, amount, requestRef,
+                from: collectionTransferShop(source.retailer), to: collectionTransferShop(target.retailer) };
+        }
+
+        async function saveCollectionTransfer(plan, reason) {
+            const uid = firebase.auth().currentUser?.uid;
+            if (uid !== ADMIN_ALLOWED_UID) throw new Error('__TRANSFER_AUTH__');
+            const audit = {
+                id: plan.ref.parent.doc().id, at: Date.now(), byUid: uid,
+                reason, from: plan.from, to: plan.to
+            };
+            try {
+                await db.runTransaction(async transaction => {
+                    const core = await confirmLedgerSnapshot(transaction, plan.source);
+                    const saved = await transaction.get(plan.ref);
+                    const request = plan.requestRef ? await transaction.get(plan.requestRef) : null;
+                    if (plan.separate ? !saved.exists || !sameBackupDocument(saved.data(), plan.entry) : saved.exists) {
+                        throw new Error('__COLLECTION_CHANGED__');
+                    }
+                    const locations = legacyCollectionLocations(core.retailers, plan.id);
+                    if (locations.length !== (plan.legacy ? 1 : 0) ||
+                        (plan.legacy && (String(locations[0].owner.id) !== String(plan.from.retailerId) ||
+                            !sameBackupDocument(locations[0].row, plan.legacy.row)))) {
+                        throw new Error('__COLLECTION_CHANGED__');
+                    }
+                    if (request?.exists) {
+                        const approval = request.data();
+                        if (approval.status !== 'approved' ||
+                            (approval.approvedCollectionId && String(approval.approvedCollectionId) !== plan.id)) {
+                            throw new Error('__TRANSFER_REQUEST_CONFLICT__');
+                        }
+                    }
+                    const replacement = {
+                        ...plan.to, retailerTransferHistory: [...(plan.entry.retailerTransferHistory || []), audit]
+                    };
+                    const mutation = { ...ledgerMutationFields(), updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+                    if (plan.legacy) mutation.retailers = moveLegacyCollection(core.retailers, locations[0], plan.to, plan.separate);
+                    if (plan.separate) transaction.update(plan.ref, replacement);
+                    else transaction.set(plan.ref, { ...plan.entry, ...replacement });
+                    if (request?.exists) transaction.update(plan.requestRef, { approvedRetailer: plan.to });
+                    transaction.update(plan.source.appRef, mutation);
+                });
+            } catch (error) {
+                // নিশ্চিতকরণ ফিরতে দেরি হলে এই সংশোধনের আইডি দেখে বোঝা যায় লেখাটি সেভ হয়েছিল কি না।
+                if (error?.code) {
+                    const saved = await plan.ref.get({ source: 'server' }).catch(() => null);
+                    const history = saved?.data()?.retailerTransferHistory;
+                    if (Array.isArray(history) && history.some(event => event?.id === audit.id)) return;
+                }
+                throw error;
+            }
+        }
+
+        function openCollectionTransfer(type, id, ownerId) {
+            if (firebase.auth().currentUser?.uid !== ADMIN_ALLOWED_UID) {
+                alert(collectionTransferMessages.get('__TRANSFER_AUTH__'));
+                return;
+            }
+            if (!checkConnectionOrAlert()) return;
+            const selection = findCollectionTransferRow(type, id, ownerId);
+            if (!selection) { alert(ledgerWriteMessages.get('__COLLECTION_CHANGED__')); return; }
+            const options = retailers.filter(retailer => retailer.id && String(retailer.id) !== String(ownerId))
+                .map(retailer => ({
+                    value: String(retailer.id),
+                    label: [collectionTransferLabel(collectionTransferShop(retailer)), retailer.code || retailer.mobile]
+                        .filter(Boolean).join(' · ')
+                })).sort((a, b) => a.label.localeCompare(b.label, 'bn'));
+            if (!options.length) { alert('বাছাই করার মতো অন্য রিটেইলার পাওয়া যায়নি।'); return; }
+            const editor = {
+                title: 'কালেকশনের রিটেইলার বদলান',
+                subtitle: collectionTransferLabel(collectionTransferShop(selection.owner)) + ' · ' + selection.row.date + ' · ' + formatMoney(selection.row.amount),
+                submitLabel: 'বাকি যাচাই করুন',
+                fields: [
+                    { name: 'targetId', label: 'সঠিক রিটেইলার', value: '', required: true,
+                        options: [{ value: '', label: 'রিটেইলার বেছে নিন' }, ...options] },
+                    { name: 'reason', label: 'সংশোধনের কারণ', type: 'text', required: true }
+                ],
+                successMessage: 'কালেকশন সঠিক রিটেইলারের লেজারে সরানো হয়েছে।',
+                async onSave(values) {
+                    try {
+                        const reason = values.reason.trim();
+                        if (!reason || reason.length > 400) throw new Error('কারণ লিখুন। সর্বোচ্চ ৪০০ অক্ষর ব্যবহার করুন।');
+                        const plan = await prepareCollectionTransfer(selection, values.targetId);
+                        if (universalEditContext !== editor) return false;
+                        const balance = value => formatMoney(Math.max(0, value));
+                        const review = [
+                            'কালেকশন ' + formatMoney(plan.amount) + ' · ' + plan.entry.date,
+                            '',
+                            'ভুল রিটেইলার ' + collectionTransferLabel(plan.from),
+                            'বাকি ' + balance(plan.source.balance) + ' → ' + balance(plan.source.balance + plan.amount),
+                            '',
+                            'সঠিক রিটেইলার ' + collectionTransferLabel(plan.to),
+                            'বাকি ' + balance(plan.target.balance) + ' → ' + balance(plan.target.balance - plan.amount),
+                            '',
+                            'কারণ ' + reason,
+                            'এই কালেকশনটি সঠিক রিটেইলারের নামে সরাবেন?'
+                        ].join('\n');
+                        if (!confirm(review)) return false;
+                        await saveCollectionTransfer(plan, reason);
+                        return true;
+                    } catch (error) {
+                        showUniversalEditError(collectionTransferMessages.get(error.message) || ledgerWriteMessages.get(error.message) ||
+                            (error.code ? 'সেভের ফল নিশ্চিত হয়নি। সর্বশেষ লেজার দেখে আবার চেষ্টা করুন।' : error.message));
+                        return false;
+                    }
+                }
+            };
+            openUniversalEdit(editor);
+        }
+
+        function showCollectionTransferHistory(type, id, ownerId) {
+            const history = findCollectionTransferRow(type, id, ownerId)?.row.retailerTransferHistory;
+            if (!Array.isArray(history) || !history.length) { alert('সংশোধনের ইতিহাস পাওয়া যায়নি।'); return; }
+            const entries = history.filter(Boolean).slice().reverse().map(event => {
+                const date = new Date(Number(event.at));
+                const stamp = Number.isNaN(date.getTime()) ? '' : date.toLocaleString('bn-BD', { timeZone: 'Asia/Dhaka' });
+                return [stamp, collectionTransferLabel(event.from) + ' → ' + collectionTransferLabel(event.to),
+                    'কারণ ' + (event.reason || '')].filter(Boolean).join('\n');
+            });
+            alert('কালেকশন সংশোধনের ইতিহাস\n\n' + entries.join('\n\n'));
+        }
+
+        function collectionTransferButtons(row, retailer) {
+            if ((row.transactionType !== 'collection' && row.transactionType !== 'collection_v2') ||
+                !row.id || !retailer.id) return '';
+            const args = [row.transactionType, row.id, retailer.id].map(jsArg).join(',');
+            const change = `<button class="btn-action btn-view" onclick="openCollectionTransfer(${args})">রিটেইলার বদলান</button>`;
+            const history = row.hasTransferHistory
+                ? `<button class="btn-action btn-view" onclick="showCollectionTransferHistory(${args})">সংশোধনের ইতিহাস</button>` : '';
+            return change + history;
         }
 
         function editLedgerTransaction(type, id) {
@@ -12124,7 +12394,7 @@ function renderStockMultiProductList() {
                     <td style="text-align:right; white-space:nowrap;">${r.collection.toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;">${(r.cashDepositAmount || 0).toLocaleString('en-US')} ৳</td>
                     <td style="text-align:right; white-space:nowrap;"><b>${running.toLocaleString('en-US')} ৳</b></td>
-                    <td style="text-align:center; white-space:nowrap;">${r.transactionType === 'openingDue' && !r.canEdit ? '—' : `<button class="btn-action btn-edit" onclick="editLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">এডিট</button><button class="btn-action btn-delete" onclick="deleteLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">ডিলিট</button>`}</td>
+                    <td style="text-align:center; white-space:nowrap;">${r.transactionType === 'openingDue' && !r.canEdit ? '—' : `<button class="btn-action btn-edit" onclick="editLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">এডিট</button><button class="btn-action btn-delete" onclick="deleteLedgerTransaction(${jsArg(r.transactionType)},${jsArg(r.id)})">ডিলিট</button>${collectionTransferButtons(r, ret)}`}</td>
                 </tr>` });
             });
             // নতুন তারিখ উপরে, পুরোনো তারিখ নিচে — তাই array উল্টে দিয়ে সিরিয়াল
