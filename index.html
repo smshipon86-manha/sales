@@ -3182,6 +3182,7 @@ body.edit-modal-open { overflow: hidden !important; }
                         renderSavedInvoices();
                         refreshOpenLedgerIfVisible();
                     }
+                    if (!reuseCore || archiveViewUpdated) refreshSalesAnalysisIfOpen();
                     updateConnectionIndicator(navigator.onLine && isConnectedToDB,
                         (navigator.onLine && isConnectedToDB) ? "অনলাইনে সংযুক্ত" : "অফলাইন");
                 }, (error) => {
@@ -3212,10 +3213,7 @@ body.edit-modal-open { overflow: hidden !important; }
                     renderCustomerDueReport();
                     updateDashboardStats();
                     refreshOpenLedgerIfVisible();
-                    if (typeof Chart !== 'undefined' && document.getElementById('salesAnalysisModal')?.style.display === 'flex') {
-                        renderRetailerSalesChart();
-                        prepareProductMonthlySalesChart();
-                    }
+                    refreshSalesAnalysisIfOpen();
                 }, (error) => {
                     console.error("Invoices listener error:", error);
                 });
@@ -3241,6 +3239,7 @@ body.edit-modal-open { overflow: hidden !important; }
                     updateDashboardStats();
                     const ridx = document.getElementById('ledgerRetailerSelect') ? document.getElementById('ledgerRetailerSelect').value : '';
                     if (ridx !== undefined && ridx !== '') showCustomerLedger();
+                    refreshSalesAnalysisIfOpen();
                 }, (error) => {
                     console.error("Retailer collections listener error:", error);
                 });
@@ -4081,13 +4080,6 @@ body.edit-modal-open { overflow: hidden !important; }
         function openSalesAnalysisModal() {
             if (!checkConnectionOrAlert()) return;
             document.getElementById('salesAnalysisModal').style.display = 'flex';
-            // ডিফল্টভাবে রিটেইলার চার্টটা "এই মাস" দেখিয়ে শুরু হয় --
-            // চাইলে থেকে/পর্যন্ত ঘর বদলে একাধিক মাস বা পুরো বছরও দেখা যাবে।
-            const thisMonth = getLocalISODate().slice(0, 7);
-            const fromEl = document.getElementById('retailerSalesFromMonth');
-            const toEl = document.getElementById('retailerSalesToMonth');
-            if (fromEl && !fromEl.value) fromEl.value = thisMonth;
-            if (toEl && !toEl.value) toEl.value = thisMonth;
             renderAllDashboardCharts();
         }
 
@@ -4176,141 +4168,65 @@ body.edit-modal-open { overflow: hidden !important; }
             showSaveToast('সেটিংস সফলভাবে সংরক্ষণ হয়েছে');
         }
 
-        // ========== ড্যাশবোর্ড চার্ট (Chart.js) ==========
+        // ========== বিক্রয় বিশ্লেষণ (Chart.js) ==========
         let purchaseSalesChartInstance = null;
         let retailerSalesChartInstance = null;
         let productMonthlySalesChartInstance = null;
-        let productMonthlySalesIndex = null;
         let salesCollectionChartInstance = null;
-        const salesChartMonthFormatter = new Intl.DateTimeFormat('bn-BD', {
-            month: 'long', year: 'numeric', timeZone: 'UTC'
-        });
-        const retailerSalesMonthColors = [
-            '#2d7859', '#3f70b3', '#ba6a23', '#805caf', '#bf4e68', '#127f88',
-            '#8c7330', '#626c9b', '#6d873b', '#bf573b', '#4c8198', '#994a80'
-        ];
+        let productMonthlySalesIndex = null;
+        let salesAnalysisHistory = null;
+        let retailerSalesCustomRange = false;
 
-        function getMonthlyLabelsBn() {
-            return ["জানু","ফেব্রু","মার্চ","এপ্রিল","মে","জুন","জুলাই","আগস্ট","সেপ্টে","অক্টো","নভে","ডিসে"];
+        const salesMonthLabels = ["জানু", "ফেব্রু", "মার্চ", "এপ্রিল", "মে", "জুন",
+            "জুলাই", "আগস্ট", "সেপ্টে", "অক্টো", "নভে", "ডিসে"];
+        const salesMonthColors = ["#2d7859", "#3f70b3", "#ba6a23", "#805caf", "#bf4e68", "#127f88",
+            "#8c7330", "#626c9b", "#6d873b", "#bf573b", "#4c8198", "#994a80"];
+        const salesMonthFormatter = new Intl.DateTimeFormat("bn-BD", { month: "long", year: "numeric", timeZone: "UTC" });
+        const salesDayFormatter = new Intl.DateTimeFormat("bn-BD", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+        function getSalesAnalysisDate(value) {
+            const text = String(value ?? "").trim().normalize("NFC")
+                .replace(/[০-৯]/g, digit => String("০১২৩৪৫৬৭৮৯".indexOf(digit)))
+                .replace(/\s*[-/‐‑–—]\s*/g, "-")
+                .replace(/^(\d{1,2})\s+([^\d-]+?)\s+(\d{4})$/, "$1-$2-$3");
+            const iso = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[T ]\d{2}:\d{2})/);
+            const local = text.match(/^(\d{1,2})-([^-]+)-(\d{4})$/);
+            if (!iso && !local) return "";
+            const normalized = iso
+                ? iso[1] + "-" + iso[2].padStart(2, "0") + "-" + iso[3].padStart(2, "0")
+                : text.replace(/^(\d{1,2}-)(আগষ্ট|আগাস্ট|অগাস্ট|August|Aug)(-\d{4})$/i, "$1আগস্ট$3");
+            const date = parseBanglaOrISODate(normalized);
+            const day = Number(iso ? iso[3] : local[1]);
+            // অসম্ভব দিন যাতে পরের মাসে গিয়ে বিক্রি হিসেবে না ধরা হয়।
+            return date?.getDate() === day ? toLocalISODate(date) : "";
         }
 
-        // স্টক-লগ এন্ট্রির MRP মূল্য -- "স্টক যোগের ইতিহাস" রিপোর্টে যেভাবে
-        // হিসাব হয় ঠিক একই পদ্ধতিতে (পিস সংখ্যা ÷ পিস-পার-কার্টুন × কার্টুন
-        // মূল্য) -- এটাই এখানে "ক্রয়ের মূল্য" হিসেবে ব্যবহার হচ্ছে।
-        function getStockLogMrpValue(log) {
-            if (log.type === 'set') return 0;
-            const qtyPieces = Number(log.qtyPieces || 0) || 0;
-            const product = products.find(p => p.name === log.productName);
-            const ppc = getPiecesPerCarton(product);
-            const cartonPrice = parseFloat(product?.price || product?.cartonPrice || 0) || 0;
-            return ppc > 0 ? (qtyPieces / ppc) * cartonPrice : 0;
-        }
-
-        // নির্দিষ্ট একটা তারিখ পর্যন্ত মোট স্টকের (আনুমানিক) MRP মূল্য —
-        // "স্টক রিপোর্ট"-এর computeStockAsOf() পুনর্ব্যবহার করে হিসাব করা
-        // হয় (ইনভয়েস/স্টক-লগ দিয়ে পিছনের দিকে হিসাব করে সেদিনের স্টক
-        // বের করা)।
-        function getStockValueAsOf(asOfISO) {
-            const stockList = computeStockAsOf(asOfISO);
-            let total = 0;
-            stockList.forEach(s => {
-                const product = products.find(p => p.name === s.productName);
-                const cartonPrice = parseFloat(product?.price || product?.cartonPrice || 0) || 0;
-                total += (s.qty || 0) * cartonPrice;
-            });
-            return total;
-        }
-
-        function renderPurchaseVsSalesChart() {
-            const canvas = document.getElementById('purchaseSalesChart');
-            const toggleEl = document.getElementById('purchaseSalesRangeToggle');
-            if (!canvas || !toggleEl || typeof Chart === 'undefined') return;
-            const mode = toggleEl.value;
-            let labels = [], purchaseData = [], salesData = [], stockData = [];
-
-            if (mode === 'daily') {
-                const days = [];
-                for (let i = 29; i >= 0; i--) {
-                    const d = new Date();
-                    d.setDate(d.getDate() - i);
-                    days.push(toLocalISODate(d));
+        function buildSalesAnalysisHistory() {
+            const today = getLocalISODate();
+            let firstDate = "";
+            let lastDate = today;
+            function datedRows(records) {
+                const rows = [];
+                for (const record of records) {
+                    const date = getSalesAnalysisDate(record?.date);
+                    if (!date) continue;
+                    if (!firstDate || date < firstDate) firstDate = date;
+                    if (date > lastDate) lastDate = date;
+                    rows.push({ date, record });
                 }
-                labels = days.map(iso => toBanglaNumber(iso.slice(5)));
-                const purchaseByDay = {};
-                (stockLogs || []).forEach(log => {
-                    const d = parseBanglaOrISODate(log.date);
-                    const iso = d ? toLocalISODate(d) : null;
-                    if (iso) purchaseByDay[iso] = (purchaseByDay[iso] || 0) + getStockLogMrpValue(log);
-                });
-                const salesByDay = {};
-                (invoices || []).forEach(inv => {
-                    const d = parseBanglaOrISODate(inv.date);
-                    const iso = d ? toLocalISODate(d) : null;
-                    if (iso) salesByDay[iso] = (salesByDay[iso] || 0) + (Number(inv.totalAmount || 0) || 0);
-                });
-                purchaseData = days.map(iso => Math.round(purchaseByDay[iso] || 0));
-                salesData = days.map(iso => Math.round(salesByDay[iso] || 0));
-                stockData = days.map(iso => Math.round(getStockValueAsOf(iso)));
-            } else {
-                const year = new Date().getFullYear();
-                labels = getMonthlyLabelsBn();
-                const purchaseByMonth = new Array(12).fill(0);
-                const salesByMonth = new Array(12).fill(0);
-                (stockLogs || []).forEach(log => {
-                    const d = parseBanglaOrISODate(log.date);
-                    if (d && d.getFullYear() === year) purchaseByMonth[d.getMonth()] += getStockLogMrpValue(log);
-                });
-                (invoices || []).forEach(inv => {
-                    const d = parseBanglaOrISODate(inv.date);
-                    if (d && d.getFullYear() === year) salesByMonth[d.getMonth()] += (Number(inv.totalAmount || 0) || 0);
-                });
-                purchaseData = purchaseByMonth.map(v => Math.round(v));
-                salesData = salesByMonth.map(v => Math.round(v));
-                // প্রতি মাসের শেষ দিন পর্যন্ত স্টকের মূল্য -- ভবিষ্যতের মাস
-                // এখনো আসেনি, তাই সেগুলোর জন্য কোনো তথ্য দেখানো হয় না (ফাঁকা)।
-                const todayD = new Date();
-                stockData = [];
-                for (let m = 0; m < 12; m++) {
-                    const endOfMonth = new Date(year, m + 1, 0);
-                    if (endOfMonth > todayD) { stockData.push(null); continue; }
-                    stockData.push(Math.round(getStockValueAsOf(toLocalISODate(endOfMonth))));
-                }
+                return rows;
             }
-
-            if (purchaseSalesChartInstance) purchaseSalesChartInstance.destroy();
-            purchaseSalesChartInstance = new Chart(canvas.getContext('2d'), {
-                type: mode === 'daily' ? 'line' : 'bar',
-                data: {
-                    labels: labels,
-                    datasets: [
-                        { label: 'ক্রয় (স্টক)', data: purchaseData, borderColor: '#e67e22', backgroundColor: mode === 'daily' ? 'rgba(230,126,34,0.15)' : '#e67e22', tension: 0.3, fill: mode === 'daily' },
-                        { label: 'বিক্রয়', data: salesData, borderColor: '#2e7d32', backgroundColor: mode === 'daily' ? 'rgba(46,125,50,0.15)' : '#2e7d32', tension: 0.3, fill: mode === 'daily' },
-                        { label: 'স্টক (মজুদ মূল্য)', data: stockData, borderColor: '#4a6c82', backgroundColor: mode === 'daily' ? 'rgba(74,108,130,0.15)' : '#4a6c82', tension: 0.3, fill: mode === 'daily' }
-                    ]
-                },
-                options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
-            });
+            const collections = withLedgerIndex(() => (retailers || [])
+                .flatMap(retailer => getEmbeddedCollections(retailer)).concat(retailerCollectionsLive || []));
+            const invoiceRows = datedRows(invoices || []);
+            const stockRows = datedRows(stockLogs || []);
+            const payments = datedRows(collections);
+            return { invoiceRows, stockRows, payments, firstDate, lastDate, today };
         }
 
-        function getInvoiceSalesMonth(invoice) {
-            return toLocalISODate(parseBanglaOrISODate(invoice?.date)).slice(0, 7);
-        }
-
-        function formatSalesChartMonth(month) {
-            return salesChartMonthFormatter.format(new Date(month + '-01T00:00:00Z'));
-        }
-
-        function formatSalesChartNumber(value, maximumFractionDigits = 2) {
-            return toBanglaNumber(Number(value).toLocaleString('en-US', { maximumFractionDigits }));
-        }
-
-        function getRetailerChartMonths(from, to, salesMonths) {
-            const recorded = Array.from(salesMonths).sort();
-            const first = new Date((from || recorded[0]) + '-01T00:00:00');
-            const last = new Date((to || recorded[recorded.length - 1]) + '-01T00:00:00');
-            const count = (last.getFullYear() - first.getFullYear()) * 12 + last.getMonth() - first.getMonth() + 1;
-            // দীর্ঘ সময়ের জন্য কেবল লেনদেন থাকা মাসগুলো কিংবদন্তিতে রাখি।
-            if (count > 24) return recorded;
+        function getSalesChartMonths(from, to) {
+            const first = new Date(from + "-01T00:00:00");
+            const last = new Date(to + "-01T00:00:00");
             const months = [];
             for (let date = first; date <= last; date.setMonth(date.getMonth() + 1)) {
                 months.push(toLocalISODate(date).slice(0, 7));
@@ -4318,16 +4234,160 @@ body.edit-modal-open { overflow: hidden !important; }
             return months;
         }
 
+        function getSalesChartTimeline(mode, year = salesAnalysisHistory.today.slice(0, 4)) {
+            const { firstDate, lastDate, today } = salesAnalysisHistory;
+            if (mode === "daily") {
+                const date = parseBanglaOrISODate(today);
+                date.setDate(date.getDate() - 29);
+                const keys = Array.from({ length: 30 }, () => {
+                    const key = toLocalISODate(date);
+                    date.setDate(date.getDate() + 1);
+                    return key;
+                });
+                return { keys, labels: keys.map(day => toBanglaNumber(day.slice(5))) };
+            }
+            if (mode === "yearly") {
+                const firstYear = Number((firstDate || today).slice(0, 4));
+                const lastYear = Number(lastDate.slice(0, 4));
+                const keys = Array.from({ length: lastYear - firstYear + 1 }, (_, index) => String(firstYear + index));
+                return { keys, labels: keys.map(toBanglaNumber) };
+            }
+            if (mode === "monthly") {
+                return { keys: getSalesChartMonths(year + "-01", year + "-12"), labels: salesMonthLabels };
+            }
+            const keys = getSalesChartMonths((firstDate || today).slice(0, 7), lastDate.slice(0, 7));
+            const labels = keys.map(key => salesMonthLabels[Number(key.slice(5)) - 1] + " " + toBanglaNumber(key.slice(0, 4)));
+            return { keys, labels };
+        }
+
+        function getSalesChartTotals(rows, keys, getAmount) {
+            if (!keys.length) return [];
+            const dateLength = keys[0].length;
+            const totals = new Map(keys.map(key => [key, 0]));
+            for (const { date, record } of rows) {
+                const key = date.slice(0, dateLength);
+                if (!totals.has(key)) continue;
+                const amount = Number(getAmount(record));
+                if (Number.isFinite(amount)) totals.set(key, totals.get(key) + amount);
+            }
+            return Array.from(totals.values(), Math.round);
+        }
+
+        function formatSalesChartMonth(month) {
+            return salesMonthFormatter.format(new Date(month + "-01T00:00:00Z"));
+        }
+
+        function formatSalesChartNumber(value, maximumFractionDigits = 2) {
+            return toBanglaNumber(Number(value).toLocaleString("en-US", { maximumFractionDigits }));
+        }
+
+        function setSalesChartTimelineWidth(canvas, mode, keys) {
+            canvas.parentElement.style.minWidth = mode === "history" ? Math.min(keys.length, 180) * 49 + "px" : "";
+        }
+
+        function getStockChartSeries(keys) {
+            const { today, invoiceRows, stockRows } = salesAnalysisHistory;
+            const catalog = new Map();
+            for (const product of products || []) {
+                if (product && !catalog.has(product.name)) catalog.set(product.name, product);
+            }
+            const price = product => parseFloat(product?.price || product?.cartonPrice || 0) || 0;
+            const movements = new Map();
+            const purchases = [];
+            for (const { date, record } of stockRows) {
+                const product = catalog.get(record.productName);
+                const value = (Number(record.qtyPieces) || 0) / getPiecesPerCarton(product) * price(product);
+                if (record.type !== "set") purchases.push({ date, record: value });
+                movements.set(date, (movements.get(date) || 0) - value);
+            }
+            for (const { date, record } of invoiceRows) {
+                let value = 0;
+                for (const item of (Array.isArray(record.items) ? record.items : [])) {
+                    const product = catalog.get(item?.name);
+                    value += invoiceItemPieces(item, product) / getPiecesPerCarton(product) * price(product);
+                }
+                movements.set(date, (movements.get(date) || 0) + value);
+            }
+
+            // স্টক রিপোর্টের মতো বর্তমান মজুদ থেকে পরের তারিখের নথিভুক্ত পরিবর্তন উল্টে দিই।
+            let inventory = (stocks || []).reduce((sum, stock) =>
+                sum + (Number(stock.qty) || 0) * price(catalog.get(stock.productName)), 0);
+            const changes = Array.from(movements).sort((a, b) => b[0].localeCompare(a[0]));
+            const firstMovement = changes[changes.length - 1]?.[0];
+            const values = new Array(keys.length).fill(null);
+            let next = 0;
+            for (let i = keys.length - 1; i >= 0; i--) {
+                const key = keys[i];
+                const month = key.slice(0, 7);
+                if (month > today.slice(0, 7)) continue;
+                const cutoff = key.length === 10 ? key
+                    : toLocalISODate(new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0));
+                if (cutoff < today) {
+                    if (!firstMovement || cutoff < firstMovement) continue;
+                    while (next < changes.length && changes[next][0] > cutoff) {
+                        inventory += changes[next][1];
+                        next++;
+                    }
+                }
+                values[i] = Math.round(inventory);
+            }
+            return { purchase: getSalesChartTotals(purchases, keys, amount => amount), inventory: values };
+        }
+
+        function salesValueDataset(label, data, color, daily, fillColor) {
+            return { label, data, borderColor: color, backgroundColor: daily ? fillColor : color, tension: 0.3, fill: daily };
+        }
+
+        function renderPurchaseVsSalesChart() {
+            const canvas = document.getElementById("purchaseSalesChart");
+            if (!canvas || typeof Chart === "undefined" || !salesAnalysisHistory) return;
+            const mode = document.getElementById("purchaseSalesRangeToggle").value;
+            const { keys, labels } = getSalesChartTimeline(mode);
+            const { purchase, inventory } = getStockChartSeries(keys);
+            const sales = getSalesChartTotals(salesAnalysisHistory.invoiceRows, keys, invoice => invoice.totalAmount);
+            const daily = mode === "daily";
+            if (purchaseSalesChartInstance) purchaseSalesChartInstance.destroy();
+            setSalesChartTimelineWidth(canvas, mode, keys);
+            purchaseSalesChartInstance = new Chart(canvas.getContext("2d"), {
+                type: daily ? "line" : "bar",
+                data: { labels, datasets: [
+                    salesValueDataset("ক্রয় (স্টক)", purchase, "#e67e22", daily, "rgba(230,126,34,0.15)"),
+                    salesValueDataset("বিক্রয়", sales, "#2e7d32", daily, "rgba(46,125,50,0.15)"),
+                    salesValueDataset("মজুদের আনুমানিক MRP", inventory, "#4a6c82", daily, "rgba(74,108,130,0.15)")
+                ] },
+                options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+            });
+        }
+
+        function changeRetailerSalesRange() {
+            retailerSalesCustomRange = true;
+            renderRetailerSalesChart();
+        }
+
+        function showRetailerSalesFromStart() {
+            retailerSalesCustomRange = false;
+            renderRetailerSalesChart();
+        }
+
         function renderRetailerSalesChart() {
-            const canvas = document.getElementById('retailerSalesChart');
-            if (!canvas || typeof Chart === 'undefined') return;
-            const from = document.getElementById('retailerSalesFromMonth').value;
-            const to = document.getElementById('retailerSalesToMonth').value;
-            const status = document.getElementById('retailerSalesChartStatus');
+            const canvas = document.getElementById("retailerSalesChart");
+            if (!canvas || typeof Chart === "undefined" || !salesAnalysisHistory) return;
+            const fromInput = document.getElementById("retailerSalesFromMonth");
+            const toInput = document.getElementById("retailerSalesToMonth");
+            if (!retailerSalesCustomRange) {
+                fromInput.value = (salesAnalysisHistory.firstDate || salesAnalysisHistory.today).slice(0, 7);
+                toInput.value = salesAnalysisHistory.lastDate.slice(0, 7);
+            }
+            const from = fromInput.value;
+            const to = toInput.value;
+            const status = document.getElementById("retailerSalesChartStatus");
+            const monthKey = document.getElementById("retailerSalesMonthKey");
             if (retailerSalesChartInstance) retailerSalesChartInstance.destroy();
             retailerSalesChartInstance = null;
+            monthKey.replaceChildren();
+            monthKey.hidden = true;
             if (from && to && from > to) {
-                status.textContent = 'শুরুর মাস শেষ মাসের পরে হতে পারে না।';
+                status.textContent = "শুরুর মাস শেষ মাসের পরে হতে পারে না।";
                 canvas.parentElement.hidden = true;
                 return;
             }
@@ -4335,15 +4395,15 @@ body.edit-modal-open { overflow: hidden !important; }
             const totals = new Map();
             const salesMonths = new Set();
             withLedgerIndex(() => {
-                for (const invoice of invoices || []) {
-                    const month = getInvoiceSalesMonth(invoice);
-                    if (!month || (from && month < from) || (to && month > to)) continue;
+                for (const { date, record: invoice } of salesAnalysisHistory.invoiceRows) {
+                    const month = date.slice(0, 7);
+                    if ((from && month < from) || (to && month > to)) continue;
                     const amount = Number(invoice.totalAmount || 0);
                     if (!Number.isFinite(amount)) continue;
                     const retailer = resolveRetailerForInvoice(invoice);
                     const label = retailer
-                        ? (displayTraderName(retailer.trader) || retailer.name || 'অজানা')
-                        : (displayTraderName(invoice.retailer) || 'অজানা');
+                        ? (displayTraderName(retailer.trader) || retailer.name || "অজানা")
+                        : (displayTraderName(invoice.retailer) || "অজানা");
                     if (!totals.has(label)) totals.set(label, { label, total: 0, months: new Map() });
                     const row = totals.get(label);
                     row.total += amount;
@@ -4353,44 +4413,53 @@ body.edit-modal-open { overflow: hidden !important; }
             });
             const top = Array.from(totals.values()).sort((a, b) => b.total - a.total).slice(0, 10);
             if (!top.length) {
-                status.textContent = 'এই সময়ে কোনো বিক্রয় পাওয়া যায়নি।';
+                status.textContent = "এই সময়ে কোনো বিক্রয় পাওয়া যায়নি।";
                 canvas.parentElement.hidden = true;
                 return;
             }
 
-            status.textContent = '';
             canvas.parentElement.hidden = false;
-            const months = getRetailerChartMonths(from, to, salesMonths);
+            status.textContent = "";
+            const recorded = Array.from(salesMonths).sort();
+            const range = getSalesChartMonths(from || recorded[0], to || recorded[recorded.length - 1]);
+            const months = range.length > 24 ? recorded : range;
             const datasets = months.map((month, index) => ({
                 label: formatSalesChartMonth(month),
                 data: top.map(row => row.months.get(month) || 0),
-                backgroundColor: months.length <= 12
-                    ? retailerSalesMonthColors[Number(month.slice(5)) - 1]
-                    : `hsl(${Math.round(index * 137.508) % 360}, 54%, ${index % 2 ? 43 : 51}%)`,
-                borderColor: '#fff',
-                borderWidth: 1,
-                borderSkipped: false,
-                maxBarThickness: 28
+                backgroundColor: months.length <= 12 && range.length <= 12
+                    ? salesMonthColors[Number(month.slice(5)) - 1]
+                    : "hsl(" + (Math.round(index * 137.508) % 360) + ", 54%, " + (index % 2 ? 43 : 51) + "%)",
+                borderColor: "#fff", borderWidth: 1, borderSkipped: false, maxBarThickness: 28
             }));
-            retailerSalesChartInstance = new Chart(canvas.getContext('2d'), {
-                type: 'bar',
+            if (months.length > 18) {
+                for (const dataset of datasets) {
+                    const entry = document.createElement("span");
+                    const swatch = document.createElement("i");
+                    swatch.style.backgroundColor = dataset.backgroundColor;
+                    entry.append(swatch, dataset.label);
+                    monthKey.appendChild(entry);
+                }
+                monthKey.hidden = false;
+            }
+            retailerSalesChartInstance = new Chart(canvas.getContext("2d"), {
+                type: "bar",
                 data: { labels: top.map(row => row.label), datasets },
                 options: {
-                    indexAxis: 'y', responsive: true, maintainAspectRatio: false,
-                    interaction: { mode: 'nearest', intersect: true },
+                    indexAxis: "y", responsive: true, maintainAspectRatio: false,
+                    interaction: { mode: "nearest", intersect: true },
                     plugins: {
-                        legend: { position: 'bottom', labels: { boxWidth: 11, boxHeight: 11 } },
+                        legend: { display: monthKey.hidden, position: "bottom", labels: { boxWidth: 11, boxHeight: 11 } },
                         tooltip: {
                             callbacks: {
-                                label: context => context.dataset.label + ' · ' + formatSalesChartNumber(context.parsed.x) + ' ৳',
-                                footer: ([context]) => 'নির্বাচিত সময়ের মোট বিক্রি ' + formatSalesChartNumber(top[context.dataIndex].total) + ' ৳'
+                                label: context => context.dataset.label + " · " + formatSalesChartNumber(context.parsed.x) + " ৳",
+                                footer: ([context]) => "নির্বাচিত সময়ের মোট বিক্রি " + formatSalesChartNumber(top[context.dataIndex].total) + " ৳"
                             }
                         }
                     },
                     scales: {
                         x: {
                             stacked: true, beginAtZero: true,
-                            title: { display: true, text: 'বিক্রয় (৳)' },
+                            title: { display: true, text: "বিক্রয় (৳)" },
                             ticks: { callback: value => formatSalesChartNumber(value) }
                         },
                         y: {
@@ -4400,7 +4469,7 @@ body.edit-modal-open { overflow: hidden !important; }
                                 callback(value) {
                                     const label = this.getLabelForValue(value);
                                     const maxLength = canvas.clientWidth < 500 ? 18 : 36;
-                                    return label.length > maxLength ? label.slice(0, maxLength - 1) + '…' : label;
+                                    return label.length > maxLength ? label.slice(0, maxLength - 1) + "…" : label;
                                 }
                             }
                         }
@@ -4413,30 +4482,23 @@ body.edit-modal-open { overflow: hidden !important; }
             const byProduct = new Map();
             for (const product of products || []) {
                 const key = normalizeProductKey(product?.name);
-                if (key && !byProduct.has(key)) {
-                    byProduct.set(key, { label: product.name, product, months: new Map() });
-                }
+                if (key && !byProduct.has(key)) byProduct.set(key, { label: product.name, product, months: new Map() });
             }
             const aliases = new Map();
             for (const row of byProduct.values()) {
-                const previousNames = row.product.previousNames;
-                if (!Array.isArray(previousNames)) continue;
-                for (const name of previousNames) {
-                    const alias = normalizeProductKey(name);
-                    if (!alias || byProduct.has(alias)) continue;
-                    if (!aliases.has(alias)) aliases.set(alias, row);
-                    else if (aliases.get(alias) !== row) aliases.set(alias, null);
+                if (!Array.isArray(row.product.previousNames)) continue;
+                for (const previousName of row.product.previousNames) {
+                    const key = normalizeProductKey(previousName);
+                    if (!key || byProduct.has(key)) continue;
+                    if (!aliases.has(key)) aliases.set(key, row);
+                    else if (aliases.get(key) !== row) aliases.set(key, null);
                 }
             }
-
-            const years = new Set();
-            for (const invoice of invoices || []) {
-                const month = getInvoiceSalesMonth(invoice);
-                if (!month) continue;
-                years.add(month.slice(0, 4));
+            for (const { date, record: invoice } of salesAnalysisHistory.invoiceRows) {
+                const month = date.slice(0, 7);
                 if (!Array.isArray(invoice.items)) continue;
                 for (const item of invoice.items) {
-                    const name = String(item?.name || item?.productName || '').trim();
+                    const name = String(item?.name || item?.productName || "").trim();
                     const key = normalizeProductKey(name);
                     if (!key) continue;
                     let row = byProduct.get(key) || aliases.get(key);
@@ -4444,101 +4506,97 @@ body.edit-modal-open { overflow: hidden !important; }
                         row = { label: name, product: null, months: new Map() };
                         byProduct.set(key, row);
                     }
-                    const cartons = Number.parseFloat(item.cartonQty ?? item.qty ?? 0);
-                    const pieces = Number.parseFloat(item.pieceQty || 0);
                     if (!row.months.has(month)) row.months.set(month, { cartons: 0, unconvertedPieces: 0 });
                     const monthly = row.months.get(month);
+                    const cartons = Number.parseFloat(item.cartonQty ?? item.qty ?? 0);
+                    const pieces = Number.parseFloat(item.pieceQty || 0);
                     if (Number.isFinite(cartons)) monthly.cartons += cartons;
                     if (!Number.isFinite(pieces) || !pieces) continue;
-                    const pack = invoicePackSize(item, {
-                        name,
-                        piecesPerCarton: getPiecesPerCarton(row.product, 0)
-                    }, 0);
+                    const pack = invoicePackSize(item, { name, piecesPerCarton: getPiecesPerCarton(row.product, 0) }, 0);
                     if (Number.isFinite(pack) && pack > 0) monthly.cartons += pieces / pack;
                     else monthly.unconvertedPieces += Math.abs(pieces);
                 }
             }
-            return { byProduct, years };
+            return byProduct;
         }
 
         function prepareProductMonthlySalesChart() {
-            const product = document.getElementById('productMonthlySalesProduct');
-            const year = document.getElementById('productMonthlySalesYear');
+            const product = document.getElementById("productMonthlySalesProduct");
+            const year = document.getElementById("productMonthlySalesYear");
             const previousProduct = product.value;
             const previousYear = year.value;
-            productMonthlySalesIndex = buildProductMonthlySalesIndex();
-            const { byProduct, years } = productMonthlySalesIndex;
-            const thisYear = getLocalISODate().slice(0, 4);
-            const recordedYears = Array.from(years).sort().reverse();
-            years.add(thisYear);
-            year.replaceChildren(...Array.from(years).sort().reverse().map(value => new Option(toBanglaNumber(value), value)));
-            year.value = years.has(previousYear) ? previousYear : (recordedYears[0] || thisYear);
-
-            const choices = Array.from(byProduct).sort((a, b) => a[1].label.localeCompare(b[1].label, 'bn', { numeric: true }));
+            const byProduct = buildProductMonthlySalesIndex();
+            productMonthlySalesIndex = byProduct;
+            const years = getSalesChartTimeline("yearly").keys.reverse();
+            year.replaceChildren(new Option("শুরু থেকে", "history"), ...years.map(value => new Option(toBanglaNumber(value), value)));
+            year.value = years.includes(previousYear) ? previousYear : "history";
+            const choices = Array.from(byProduct).sort((a, b) => a[1].label.localeCompare(b[1].label, "bn", { numeric: true }));
             product.replaceChildren(...choices.map(([key, row]) => new Option(row.label, key)));
             product.disabled = !choices.length;
             if (byProduct.has(previousProduct)) {
                 product.value = previousProduct;
             } else {
-                const withSales = choices.find(([, row]) => Array.from(row.months).some(([month, data]) =>
-                    month.startsWith(year.value + '-') && (data.cartons || data.unconvertedPieces)));
-                if (withSales) product.value = withSales[0];
+                let earliest = "";
+                for (const [key, row] of choices) {
+                    for (const [month, data] of row.months) {
+                        if (!(data.cartons || data.unconvertedPieces) || (earliest && month >= earliest)) continue;
+                        if (year.value === "history" || month.startsWith(year.value + "-")) {
+                            product.value = key;
+                            earliest = month;
+                        }
+                    }
+                }
             }
             renderProductMonthlySalesChart();
         }
 
         function renderProductMonthlySalesChart() {
-            const canvas = document.getElementById('productMonthlySalesChart');
-            if (!canvas || typeof Chart === 'undefined' || !productMonthlySalesIndex) return;
-            const year = document.getElementById('productMonthlySalesYear').value;
-            const key = document.getElementById('productMonthlySalesProduct').value;
-            const product = productMonthlySalesIndex.byProduct.get(key);
-            const status = document.getElementById('productMonthlySalesStatus');
+            const canvas = document.getElementById("productMonthlySalesChart");
+            if (!canvas || typeof Chart === "undefined" || !productMonthlySalesIndex) return;
+            const year = document.getElementById("productMonthlySalesYear").value;
+            const product = productMonthlySalesIndex.get(document.getElementById("productMonthlySalesProduct").value);
+            const status = document.getElementById("productMonthlySalesStatus");
             if (productMonthlySalesChartInstance) productMonthlySalesChartInstance.destroy();
             productMonthlySalesChartInstance = null;
             canvas.parentElement.hidden = !product;
             if (!product) {
-                status.textContent = 'দেখার মতো কোনো পণ্য পাওয়া যায়নি।';
+                status.textContent = "পণ্য যোগ হলে মাসভিত্তিক বিক্রি এখানে দেখা যাবে।";
                 return;
             }
-
-            const months = Array.from({ length: 12 }, (_, index) => year + '-' + String(index + 1).padStart(2, '0'));
-            const values = months.map(month => product.months.get(month)?.cartons || 0);
-            const total = values.reduce((sum, cartons) => sum + cartons, 0);
-            const unconverted = months.reduce((sum, month) => sum + (product.months.get(month)?.unconvertedPieces || 0), 0);
-            status.textContent = toBanglaNumber(year) + ' সালে মোট বিক্রি ' + formatSalesChartNumber(total, 3) + ' কার্টন।';
-            if (unconverted) {
-                status.textContent += ' প্যাক সাইজ জানা নেই এমন ' + formatSalesChartNumber(unconverted, 3) + ' পিস কার্টনের মোটে ধরা হয়নি।';
-            }
-            productMonthlySalesChartInstance = new Chart(canvas.getContext('2d'), {
-                type: 'bar',
-                data: {
-                    labels: getMonthlyLabelsBn(),
-                    datasets: [{
-                        label: 'বিক্রি (কার্টন)', data: values, backgroundColor: '#2d7859',
-                        borderRadius: 4, maxBarThickness: 46
-                    }]
-                },
+            const mode = year === "history" ? "history" : "monthly";
+            const { keys, labels } = getSalesChartTimeline(mode, year);
+            const cartons = keys.map(month => product.months.get(month)?.cartons || 0);
+            const total = cartons.reduce((sum, amount) => sum + amount, 0);
+            const unconverted = keys.reduce((sum, month) => sum + (product.months.get(month)?.unconvertedPieces || 0), 0);
+            const period = mode === "history" ? "শুরু থেকে" : toBanglaNumber(year) + " সালে";
+            status.textContent = period + " মোট বিক্রি " + formatSalesChartNumber(total, 3) + " কার্টন।";
+            if (unconverted) status.textContent += " প্যাক সাইজ জানা নেই এমন " + formatSalesChartNumber(unconverted, 3) + " পিস কার্টনের মোটে ধরা হয়নি।";
+            setSalesChartTimelineWidth(canvas, mode, keys);
+            productMonthlySalesChartInstance = new Chart(canvas.getContext("2d"), {
+                type: "bar",
+                data: { labels, datasets: [
+                    { label: "বিক্রি (কার্টন)", data: cartons, backgroundColor: "#2d7859", borderRadius: 4, maxBarThickness: 46 }
+                ] },
                 options: {
                     responsive: true, maintainAspectRatio: false,
-                    interaction: { mode: 'index', intersect: false },
+                    interaction: { mode: "index", intersect: false },
                     plugins: {
                         legend: { display: false },
                         tooltip: {
                             callbacks: {
-                                title: ([context]) => formatSalesChartMonth(months[context.dataIndex]),
-                                label: context => formatSalesChartNumber(context.parsed.y, 3) + ' কার্টন',
+                                title: ([context]) => formatSalesChartMonth(keys[context.dataIndex]),
+                                label: context => formatSalesChartNumber(context.parsed.y, 3) + " কার্টন",
                                 afterLabel: context => {
-                                    const pieces = product.months.get(months[context.dataIndex])?.unconvertedPieces || 0;
-                                    return pieces ? 'প্যাক সাইজ অজানা ' + formatSalesChartNumber(pieces, 3) + ' পিস' : '';
+                                    const pieces = product.months.get(keys[context.dataIndex])?.unconvertedPieces || 0;
+                                    return pieces ? "প্যাক সাইজ অজানা " + formatSalesChartNumber(pieces, 3) + " পিস" : "";
                                 }
                             }
                         }
                     },
                     scales: {
-                        x: { grid: { display: false } },
+                        x: { grid: { display: false }, ticks: { autoSkip: keys.length > 180, maxRotation: 55 } },
                         y: {
-                            beginAtZero: true, title: { display: true, text: 'কার্টন' },
+                            beginAtZero: true, title: { display: true, text: "কার্টন" },
                             ticks: { callback: value => formatSalesChartNumber(value, 3) }
                         }
                     }
@@ -4547,96 +4605,51 @@ body.edit-modal-open { overflow: hidden !important; }
         }
 
         function renderSalesCollectionChart() {
-            const canvas = document.getElementById('salesCollectionChart');
-            const toggleEl = document.getElementById('salesCollectionRangeToggle');
-            if (!canvas || !toggleEl || typeof Chart === 'undefined') return;
-            const mode = toggleEl.value;
-
-            // সব কালেকশন (পুরোনো + নতুন উৎস) একটা সাধারণ তালিকায় মিলিয়ে
-            // নেওয়া হচ্ছে, যাতে দিন/মাস/বছর -- তিন ধরনের হিসাবেই একই
-            // তালিকা থেকে সহজে যোগফল বের করা যায়।
-            const allCollections = [];
-            (retailers || []).forEach(ret => {
-                getEmbeddedCollections(ret).forEach(c => allCollections.push(c));
-            });
-            (retailerCollectionsLive || []).forEach(c => allCollections.push(c));
-
-            let labels = [], salesData = [], collectionData = [], chartType = 'line';
-
-            if (mode === 'daily') {
-                const days = [];
-                for (let i = 29; i >= 0; i--) {
-                    const d = new Date();
-                    d.setDate(d.getDate() - i);
-                    days.push(toLocalISODate(d));
-                }
-                labels = days.map(iso => toBanglaNumber(iso.slice(5)));
-                const salesByDay = {}, collectionByDay = {};
-                (invoices || []).forEach(inv => {
-                    const d = parseBanglaOrISODate(inv.date);
-                    const iso = d ? toLocalISODate(d) : null;
-                    if (iso) salesByDay[iso] = (salesByDay[iso] || 0) + (Number(inv.totalAmount || 0) || 0);
-                });
-                allCollections.forEach(c => {
-                    const d = parseBanglaOrISODate(c.date);
-                    const iso = d ? toLocalISODate(d) : null;
-                    if (iso) collectionByDay[iso] = (collectionByDay[iso] || 0) + (Number(c.amount || 0) || 0);
-                });
-                salesData = days.map(iso => Math.round(salesByDay[iso] || 0));
-                collectionData = days.map(iso => Math.round(collectionByDay[iso] || 0));
-            } else if (mode === 'yearly') {
-                chartType = 'bar';
-                const thisYear = new Date().getFullYear();
-                const years = [];
-                for (let y = thisYear - 4; y <= thisYear; y++) years.push(y);
-                labels = years.map(y => toBanglaNumber(y));
-                const salesByYear = {}, collectionByYear = {};
-                (invoices || []).forEach(inv => {
-                    const d = parseBanglaOrISODate(inv.date);
-                    if (d) salesByYear[d.getFullYear()] = (salesByYear[d.getFullYear()] || 0) + (Number(inv.totalAmount || 0) || 0);
-                });
-                allCollections.forEach(c => {
-                    const d = parseBanglaOrISODate(c.date);
-                    if (d) collectionByYear[d.getFullYear()] = (collectionByYear[d.getFullYear()] || 0) + (Number(c.amount || 0) || 0);
-                });
-                salesData = years.map(y => Math.round(salesByYear[y] || 0));
-                collectionData = years.map(y => Math.round(collectionByYear[y] || 0));
-            } else {
-                const year = new Date().getFullYear();
-                labels = getMonthlyLabelsBn();
-                const salesByMonth = new Array(12).fill(0);
-                const collectionByMonth = new Array(12).fill(0);
-                (invoices || []).forEach(inv => {
-                    const d = parseBanglaOrISODate(inv.date);
-                    if (d && d.getFullYear() === year) salesByMonth[d.getMonth()] += (Number(inv.totalAmount || 0) || 0);
-                });
-                allCollections.forEach(c => {
-                    const d = parseBanglaOrISODate(c.date);
-                    if (d && d.getFullYear() === year) collectionByMonth[d.getMonth()] += (Number(c.amount || 0) || 0);
-                });
-                salesData = salesByMonth.map(v => Math.round(v));
-                collectionData = collectionByMonth.map(v => Math.round(v));
-            }
-
+            const canvas = document.getElementById("salesCollectionChart");
+            if (!canvas || typeof Chart === "undefined" || !salesAnalysisHistory) return;
+            const mode = document.getElementById("salesCollectionRangeToggle").value;
+            const { keys, labels } = getSalesChartTimeline(mode);
+            const sales = getSalesChartTotals(salesAnalysisHistory.invoiceRows, keys, invoice => invoice.totalAmount);
+            const collections = getSalesChartTotals(salesAnalysisHistory.payments, keys, payment => payment.amount);
+            const daily = mode === "daily";
             if (salesCollectionChartInstance) salesCollectionChartInstance.destroy();
-            salesCollectionChartInstance = new Chart(canvas.getContext('2d'), {
-                type: chartType,
-                data: {
-                    labels,
-                    datasets: [
-                        { label: 'বিক্রয়', data: salesData, borderColor: '#2e7d32', backgroundColor: chartType === 'line' ? 'rgba(46,125,50,0.15)' : '#2e7d32', tension: 0.3, fill: chartType === 'line' },
-                        { label: 'কালেকশন', data: collectionData, borderColor: '#c0392b', backgroundColor: chartType === 'line' ? 'rgba(192,57,43,0.15)' : '#c0392b', tension: 0.3, fill: chartType === 'line' }
-                    ]
-                },
+            setSalesChartTimelineWidth(canvas, mode, keys);
+            salesCollectionChartInstance = new Chart(canvas.getContext("2d"), {
+                type: daily ? "line" : "bar",
+                data: { labels, datasets: [
+                    salesValueDataset("বিক্রয়", sales, "#2e7d32", daily, "rgba(46,125,50,0.15)"),
+                    salesValueDataset("কালেকশন", collections, "#c0392b", daily, "rgba(192,57,43,0.15)")
+                ] },
                 options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
             });
         }
 
+        function refreshSalesAnalysisIfOpen() {
+            if (document.getElementById("salesAnalysisModal")?.style.display === "flex") renderAllDashboardCharts();
+        }
+
         function renderAllDashboardCharts() {
-            if (typeof Chart === 'undefined') return;
+            const status = document.getElementById("salesAnalysisHistoryStatus");
+            const charts = document.getElementById("salesAnalysisCharts");
+            if (!initialDataLoaded || !invoicesFirstLoadDone || !collectionsFirstLoadDone) {
+                charts.hidden = true;
+                status.textContent = "বিক্রয়, স্টক ও কালেকশনের রেকর্ড লোড হচ্ছে…";
+                return;
+            }
+            if (typeof Chart === "undefined") {
+                charts.hidden = true;
+                status.textContent = "গ্রাফ লোড করা যায়নি। পেজটি রিফ্রেশ করে দেখুন।";
+                return;
+            }
+            salesAnalysisHistory = buildSalesAnalysisHistory();
+            const first = salesAnalysisHistory.firstDate;
+            status.textContent = first
+                ? "প্রথম সংরক্ষিত রেকর্ড " + salesDayFormatter.format(new Date(first + "T00:00:00Z"))
+                : "তারিখসহ লেনদেন যোগ হলে এখানে শুরুর দিন দেখা যাবে।";
+            charts.hidden = false;
             renderPurchaseVsSalesChart();
-            renderRetailerSalesChart();
             prepareProductMonthlySalesChart();
+            renderRetailerSalesChart();
             renderSalesCollectionChart();
         }
 
@@ -13952,6 +13965,12 @@ function renderStockMultiProductList() {
             gap: 8px 16px;
             margin-bottom: 8px;
         }
+        #salesAnalysisModal .monthly-sales-heading b { font-size: 14px; }
+        #salesAnalysisModal section + section {
+            border-top: 1px solid #e5ebe7;
+            padding-top: 16px;
+            margin-top: 16px;
+        }
         #salesAnalysisModal .monthly-sales-filters {
             display: flex;
             flex-wrap: wrap;
@@ -13966,10 +13985,11 @@ function renderStockMultiProductList() {
             font-size: 12px;
             color: #42584a;
         }
-        #salesAnalysisModal .monthly-sales-filters input,
-        #salesAnalysisModal .monthly-sales-filters select {
-            width: 100%;
+        #salesAnalysisModal input[type="month"],
+        #salesAnalysisModal select,
+        #salesAnalysisModal .monthly-history-button {
             min-width: 0;
+            max-width: 100%;
             min-height: 34px;
             padding: 4px 8px;
             border: 1px solid #cbd9cf;
@@ -13977,15 +13997,27 @@ function renderStockMultiProductList() {
             background: #fff;
             color: #1c3326;
         }
+        #salesAnalysisModal .monthly-sales-filters input,
+        #salesAnalysisModal .monthly-sales-filters select { width: 100%; }
         #salesAnalysisModal .monthly-sales-product { width: min(240px, 100%); }
-        #salesAnalysisModal .monthly-sales-status {
-            margin: 4px 0 8px;
-            color: #42584a;
-            font-size: 13px;
-        }
+        #salesAnalysisModal .monthly-sales-status { margin: 4px 0 8px; color: #42584a; font-size: 13px; }
         #salesAnalysisModal .monthly-sales-status:empty { display: none; }
+        #salesAnalysisModal .sales-history-scroll { max-width: 100%; overflow-x: auto; }
+        #salesAnalysisModal .sales-history-amount-chart { position: relative; height: 270px; }
         #salesAnalysisModal .monthly-product-chart { position: relative; height: 285px; }
         #salesAnalysisModal .monthly-retailer-chart { position: relative; height: 380px; }
+        #salesAnalysisModal .monthly-history-button { color: #1c5736; cursor: pointer; }
+        #salesAnalysisModal .retailer-month-key:not([hidden]) {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px 12px;
+            max-height: 100px;
+            overflow-y: auto;
+            padding: 6px 0;
+            font-size: 12px;
+        }
+        #salesAnalysisModal .retailer-month-key span { display: inline-flex; align-items: center; gap: 5px; }
+        #salesAnalysisModal .retailer-month-key i { width: 10px; height: 10px; }
         @media (max-width: 520px) {
             #salesAnalysisModal .monthly-sales-filters { width: 100%; }
             #salesAnalysisModal .monthly-sales-product { width: auto; flex: 1 1 160px; }
@@ -13997,63 +14029,73 @@ function renderStockMultiProductList() {
                 <h3>বিক্রয় বিশ্লেষণ</h3>
                 <span class="close-btn" onclick="closeModal('salesAnalysisModal')">&times;</span>
             </div>
-            <div style="margin-bottom:14px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-                    <b style="font-size:14px;">ক্রয় (স্টক) বনাম বিক্রয়</b>
-                    <select id="purchaseSalesRangeToggle" onchange="renderPurchaseVsSalesChart()" style="padding:5px 8px; border-radius:6px; border:1px solid #ccc;">
-                        <option value="daily">দিন অনুযায়ী (গত ৩০ দিন)</option>
-                        <option value="monthly">মাস অনুযায়ী (এই বছর)</option>
-                    </select>
-                </div>
-                <div style="position:relative; height:260px;"><canvas id="purchaseSalesChart"></canvas></div>
-            </div>
-            <hr style="margin:20px 0; border:none; border-top:1px solid #eee;">
-            <section aria-labelledby="productMonthlySalesHeading">
-                <div class="monthly-sales-heading">
-                    <b id="productMonthlySalesHeading" style="font-size:14px;">পণ্যভিত্তিক মাসিক বিক্রয় (কার্টন)</b>
-                    <div class="monthly-sales-filters">
-                        <label class="monthly-sales-product">পণ্য
-                            <select id="productMonthlySalesProduct" onchange="renderProductMonthlySalesChart()"></select>
-                        </label>
-                        <label>বছর
-                            <select id="productMonthlySalesYear" onchange="renderProductMonthlySalesChart()"></select>
-                        </label>
+            <p id="salesAnalysisHistoryStatus" class="monthly-sales-status" role="status"></p>
+            <div id="salesAnalysisCharts" hidden>
+                <section aria-labelledby="purchaseSalesHeading">
+                    <div class="monthly-sales-heading">
+                        <b id="purchaseSalesHeading">ক্রয় (স্টক) বনাম বিক্রয়</b>
+                        <select id="purchaseSalesRangeToggle" aria-label="ক্রয় ও বিক্রয়ের সময়" onchange="renderPurchaseVsSalesChart()">
+                            <option value="history" selected>শুরু থেকে (মাস অনুযায়ী)</option>
+                            <option value="daily">দিন অনুযায়ী (গত ৩০ দিন)</option>
+                            <option value="monthly">মাস অনুযায়ী (এই বছর)</option>
+                        </select>
                     </div>
-                </div>
-                <p id="productMonthlySalesStatus" class="monthly-sales-status" role="status"></p>
-                <div class="monthly-product-chart">
-                    <canvas id="productMonthlySalesChart" role="img" aria-label="নির্বাচিত পণ্যের মাসভিত্তিক বিক্রি কার্টনে"></canvas>
-                </div>
-            </section>
-            <hr style="margin:20px 0; border:none; border-top:1px solid #eee;">
-            <section aria-labelledby="retailerSalesHeading">
-                <div class="monthly-sales-heading">
-                    <b id="retailerSalesHeading" style="font-size:14px;">রিটেইলার অনুযায়ী বিক্রয় (টপ ১০)</b>
-                    <div class="monthly-sales-filters">
-                        <label>শুরুর মাস
-                            <input type="month" id="retailerSalesFromMonth" onchange="renderRetailerSalesChart()">
-                        </label>
-                        <label>শেষ মাস
-                            <input type="month" id="retailerSalesToMonth" onchange="renderRetailerSalesChart()">
-                        </label>
+                    <div class="sales-history-scroll" tabindex="0" aria-label="ক্রয়, বিক্রয় ও মজুদের গ্রাফ। আরও মাস দেখতে পাশে স্ক্রল করুন।">
+                        <div class="sales-history-amount-chart"><canvas id="purchaseSalesChart"></canvas></div>
                     </div>
-                </div>
-                <p id="retailerSalesChartStatus" class="monthly-sales-status" role="status"></p>
-                <div class="monthly-retailer-chart">
-                    <canvas id="retailerSalesChart" role="img" aria-label="শীর্ষ ১০ রিটেইলারের বিক্রি মাসভিত্তিক রঙে ভাগ করে দেখানো হয়েছে"></canvas>
-                </div>
-            </section>
-            <hr style="margin:20px 0; border:none; border-top:1px solid #eee;">
-            <div>
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-                    <b style="font-size:14px;">বিক্রয় ও কালেকশন</b>
-                    <select id="salesCollectionRangeToggle" onchange="renderSalesCollectionChart()" style="padding:5px 8px; border-radius:6px; border:1px solid #ccc;">
-                        <option value="daily">দিন অনুযায়ী (গত ৩০ দিন)</option>
-                        <option value="monthly" selected>মাস অনুযায়ী (এই বছর)</option>
-                        <option value="yearly">বছর অনুযায়ী (সর্বশেষ কয়েক বছর)</option>
-                    </select>
-                </div>
-                <div style="position:relative; height:260px;"><canvas id="salesCollectionChart"></canvas></div>
+                </section>
+                <section aria-labelledby="productMonthlySalesHeading">
+                    <div class="monthly-sales-heading">
+                        <b id="productMonthlySalesHeading">পণ্যভিত্তিক মাসিক বিক্রয় (কার্টন)</b>
+                        <div class="monthly-sales-filters">
+                            <label class="monthly-sales-product">পণ্য
+                                <select id="productMonthlySalesProduct" onchange="renderProductMonthlySalesChart()"></select>
+                            </label>
+                            <label>সময়
+                                <select id="productMonthlySalesYear" onchange="renderProductMonthlySalesChart()"></select>
+                            </label>
+                        </div>
+                    </div>
+                    <p id="productMonthlySalesStatus" class="monthly-sales-status" role="status"></p>
+                    <div class="sales-history-scroll" tabindex="0" aria-label="পণ্যের মাসিক গ্রাফ। আরও মাস দেখতে পাশে স্ক্রল করুন।">
+                        <div class="monthly-product-chart">
+                            <canvas id="productMonthlySalesChart" role="img" aria-label="নির্বাচিত পণ্যের মাসভিত্তিক বিক্রি কার্টনে"></canvas>
+                        </div>
+                    </div>
+                </section>
+                <section aria-labelledby="retailerSalesHeading">
+                    <div class="monthly-sales-heading">
+                        <b id="retailerSalesHeading">রিটেইলার অনুযায়ী বিক্রয় (টপ ১০)</b>
+                        <div class="monthly-sales-filters">
+                            <label>শুরুর মাস
+                                <input type="month" id="retailerSalesFromMonth" onchange="changeRetailerSalesRange()">
+                            </label>
+                            <label>শেষ মাস
+                                <input type="month" id="retailerSalesToMonth" onchange="changeRetailerSalesRange()">
+                            </label>
+                            <button type="button" class="monthly-history-button" onclick="showRetailerSalesFromStart()">শুরু থেকে</button>
+                        </div>
+                    </div>
+                    <p id="retailerSalesChartStatus" class="monthly-sales-status" role="status"></p>
+                    <div class="monthly-retailer-chart">
+                        <canvas id="retailerSalesChart" role="img" aria-label="শীর্ষ ১০ রিটেইলারের বিক্রি মাসভিত্তিক রঙে ভাগ করে দেখানো হয়েছে"></canvas>
+                    </div>
+                    <div id="retailerSalesMonthKey" class="retailer-month-key" aria-label="মাসের রং" hidden></div>
+                </section>
+                <section aria-labelledby="salesCollectionHeading">
+                    <div class="monthly-sales-heading">
+                        <b id="salesCollectionHeading">বিক্রয় ও কালেকশন</b>
+                        <select id="salesCollectionRangeToggle" aria-label="বিক্রয় ও কালেকশনের সময়" onchange="renderSalesCollectionChart()">
+                            <option value="history" selected>শুরু থেকে (মাস অনুযায়ী)</option>
+                            <option value="daily">দিন অনুযায়ী (গত ৩০ দিন)</option>
+                            <option value="monthly">মাস অনুযায়ী (এই বছর)</option>
+                            <option value="yearly">শুরু থেকে (বছর অনুযায়ী)</option>
+                        </select>
+                    </div>
+                    <div class="sales-history-scroll" tabindex="0" aria-label="বিক্রয় ও কালেকশনের গ্রাফ। আরও মাস দেখতে পাশে স্ক্রল করুন।">
+                        <div class="sales-history-amount-chart"><canvas id="salesCollectionChart"></canvas></div>
+                    </div>
+                </section>
             </div>
         </div>
     </div>
