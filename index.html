@@ -3520,13 +3520,38 @@ body.edit-modal-open { overflow: hidden !important; }
             }, 0);
         }
 
+        // [নতুন নম্বর ফরম্যাট] সাল(২ সংখ্যা) + মাস(২ সংখ্যা) + মাসের ক্রমিক(৩ সংখ্যা) — যেমন ২০২৭ সালের জানুয়ারির ১ম ইনভয়েস = 2701001।
+        // প্রতি মাসে ক্রমিক ০০১ থেকে শুরু হয়। আগের "INV-৬৫৭"-এর মতো পুরোনো নম্বর বদলায় না; নতুন নম্বর সবসময় পুরোনোর চেয়ে বড় হয়।
+        function getInvoiceMonthBase(date) {
+            const d = date || new Date();
+            return ((d.getFullYear() % 100) * 100 + (d.getMonth() + 1)) * 1000;   // যেমন ২৭০১ → 2701000
+        }
+
+        function computeNextInvoiceNumber(lastNumber, now) {
+            const last = Number.isFinite(lastNumber) && lastNumber > 0 ? lastNumber : 0;
+            const curBase = getInvoiceMonthBase(now);
+            const lastBase = Math.floor(last / 1000) * 1000;      // পুরোনো নম্বর (১০০০-এর নিচে) হলে ০
+            const useBase = Math.max(curBase, lastBase);          // ডিভাইসের তারিখ পিছিয়ে থাকলেও নম্বর পিছনে যাবে না
+            const next = last >= useBase ? last + 1 : useBase + 1;
+            if (next - useBase > 999) {
+                throw new Error('এই মাসের ইনভয়েস নম্বর ৯৯৯ ছাড়িয়ে গেছে। নতুন ইনভয়েস সেভ করা যাচ্ছে না — সিস্টেম অ্যাডমিনকে জানান।');
+            }
+            return next;
+        }
+
         function getNextInvoiceNumber(counterDoc) {
             const storedNumber = counterDoc.data()?.lastNumber;
-            return Math.max(Number.isFinite(storedNumber) ? storedNumber : 0, getHighestInvoiceNumber()) + 1;
+            return computeNextInvoiceNumber(Math.max(Number.isFinite(storedNumber) ? storedNumber : 0, getHighestInvoiceNumber()), new Date());
         }
 
         function formatInvoiceNumber(number) {
-            return 'INV-' + String(number).padStart(3, '0');
+            return number >= 1000000 ? 'INV-' + String(number) : 'INV-' + String(number).padStart(3, '0');
+        }
+
+        // নতুন ইনভয়েসের ফর্মে দেখানোর আনুমানিক নম্বর (আসল নম্বর সেভের মুহূর্তে কাউন্টার থেকে নেওয়া হয়)
+        function previewNextInvoiceNumber() {
+            try { return formatInvoiceNumber(computeNextInvoiceNumber(getHighestInvoiceNumber(), new Date())); }
+            catch (e) { return ''; }
         }
 
 
@@ -5124,7 +5149,7 @@ body.edit-modal-open { overflow: hidden !important; }
                 // নাম্বার রিপিট/ডুপ্লিকেট হয়ে যেত। এখন থেকে বর্তমানে থাকা সব ইনভয়েসের
                 // মধ্যে সর্বোচ্চ নাম্বার বের করে তার +১ ব্যবহার করা হচ্ছে, যাতে ডিলিট করলেও
                 // নাম্বার কখনো পুনরাবৃত্তি না হয়।
-                document.getElementById('salesInvoiceNo').value = formatInvoiceNumber(getHighestInvoiceNumber() + 1);
+                document.getElementById('salesInvoiceNo').value = previewNextInvoiceNumber();
 
                 document.getElementById('salesRetailerSelect').innerHTML = '<option value="">-- প্রথমে রুট সিলেক্ট করুন --</option>';
                 document.getElementById('salesInvoiceType').value = "";
