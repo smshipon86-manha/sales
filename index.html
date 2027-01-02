@@ -1732,6 +1732,7 @@ body.edit-modal-open { overflow: hidden !important; }
                     <li><a data-slug="BackfillCodePreview" onclick="openBackfillCodePreview()">পুরোনো কোডের প্রিভিউ</a></li>
                     <li><a data-slug="BackfillCodes" onclick="backfillAllCodes()">পুরোনো সবার কোড বসান</a></li>
                     <li><a data-slug="DataUsage" onclick="openDataUsageMeter()">📊 ডাটা ব্যবহার মাপুন (Firebase রিড)</a></li>
+                    <li><a data-slug="InvoiceSeq" onclick="openInvoiceSeqModal()">🔢 ইনভয়েস সিকোয়েন্স (রিড কমানোর প্রস্তুতি)</a></li>
                 </ul>
             </li>
             <!-- নতুন যোগ করা মেনু: ক্যাশ ফ্লো (পণ্য কেনা/কোম্পানিকে পেমেন্ট/মালিককে দেওয়া/দৈনিক খরচ)।
@@ -1816,6 +1817,26 @@ body.edit-modal-open { overflow: hidden !important; }
                 <span class="close-btn" onclick="closeModal('dataUsageModal')">&times;</span>
             </div>
             <div id="dataUsageResult"></div>
+        </div>
+    </div>
+
+    <!-- ইনভয়েস সিকোয়েন্স: প্রতিটা ইনভয়েসে নম্বরের সংখ্যা (invoiceSeq) বসানো — রিড কমানোর প্রস্তুতি। কিছু মোছে বা বদলায় না। -->
+    <div class="modal-overlay" id="invoiceSeqModal">
+        <div class="modal-box" style="width: 720px; max-width: 96%;">
+            <div class="modal-header">
+                <h3>🔢 ইনভয়েস সিকোয়েন্স (রিড কমানোর প্রস্তুতি)</h3>
+                <span class="close-btn" onclick="closeModal('invoiceSeqModal')">&times;</span>
+            </div>
+            <div style="font-size:13px; color:#444; line-height:1.7; margin-bottom:10px;">
+                প্রতিটা ইনভয়েসে নম্বরের সংখ্যাটুকু (যেমন INV-657 → <b>657</b>, INV-2701001 → <b>2701001</b>) <b>invoiceSeq</b> নামে একটা নতুন ঘরে রাখা হয়। পরে অ্যাপ এটা দিয়ে শুধু নতুন ইনভয়েস লোড করতে পারবে।
+                এতে <b>কোনো তথ্য মোছে বা বদলায় না</b>, শুধু একটা নতুন ঘর যোগ হয়। নতুন ইনভয়েসে এটা নিজে থেকেই বসে, এই বাটন শুধু আগের ইনভয়েসগুলোর জন্য (একবার চালালেই হয়)।
+            </div>
+            <div id="invoiceSeqStatus"></div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;">
+                <button class="btn-submit" id="invoiceSeqRunBtn" style="flex:1; min-width:200px;" onclick="runInvoiceSeqBackfill()">নেই এমনগুলোতে বসান</button>
+                <button class="btn-submit" style="flex:1; min-width:140px; background:#666;" onclick="renderInvoiceSeqStatus()">🔄 আবার গুনুন</button>
+            </div>
+            <div id="invoiceSeqProgress" style="margin-top:10px; font-size:13px; font-weight:bold;"></div>
         </div>
     </div>
 
@@ -3548,6 +3569,22 @@ body.edit-modal-open { overflow: hidden !important; }
             return number >= 1000000 ? 'INV-' + String(number) : 'INV-' + String(number).padStart(3, '0');
         }
 
+        // ইনভয়েস নম্বরের সংখ্যাটুকু (INV-657 → 657, INV-2701001 → 2701001); না পেলে null।
+        // এই সংখ্যা 'invoiceSeq' নামে প্রতিটা ইনভয়েসে রাখা হয়, যাতে পরে শুধু নতুন ইনভয়েস লোড করা যায়।
+        function invoiceSeqFromNo(invoiceNo) {
+            const digits = String(invoiceNo == null ? '' : invoiceNo).replace(/\D/g, '');
+            if (!digits) return null;
+            const n = parseInt(digits, 10);
+            return Number.isSafeInteger(n) && n > 0 ? n : null;
+        }
+
+        function withInvoiceSeq(invoice) {
+            if (!invoice) return invoice;
+            const seq = invoiceSeqFromNo(invoice.invoiceNo);
+            if (seq === null || invoice.invoiceSeq === seq) return invoice;
+            return { ...invoice, invoiceSeq: seq };
+        }
+
         // নতুন ইনভয়েসের ফর্মে দেখানোর আনুমানিক নম্বর (আসল নম্বর সেভের মুহূর্তে কাউন্টার থেকে নেওয়া হয়)
         function previewNextInvoiceNumber() {
             try { return formatInvoiceNumber(computeNextInvoiceNumber(getHighestInvoiceNumber(), new Date())); }
@@ -3752,7 +3789,7 @@ body.edit-modal-open { overflow: hidden !important; }
                             throw new Error(`সর্বশেষ বাকি ও নতুন বিক্রি মিলিয়ে ${Math.round(nextDue).toLocaleString('en-US')} ৳। ক্রেডিট লিমিট ${limit.toLocaleString('en-US')} ৳।`);
                         }
                     }
-                    const saved = nextNumber === null ? invoiceObj : { ...invoiceObj, invoiceNo: formatInvoiceNumber(nextNumber) };
+                    const saved = withInvoiceSeq(nextNumber === null ? invoiceObj : { ...invoiceObj, invoiceNo: formatInvoiceNumber(nextNumber) });
                     const nextStocks = stockAfterInvoice(core, oldInvoice, saved);
                     if (counterRef) transaction.set(counterRef, { lastNumber: nextNumber }, { merge: true });
                     transaction.set(invoiceRef, saved);
@@ -3772,7 +3809,7 @@ body.edit-modal-open { overflow: hidden !important; }
                     return false;
                 }
                 const snapshot = await appRef.get({ source: 'server' }).catch(() => null);
-                committed = { core: snapshot?.data(), saved: { ...invoiceObj, invoiceNo: verified.invoiceNo } };
+                committed = { core: snapshot?.data(), saved: withInvoiceSeq({ ...invoiceObj, invoiceNo: verified.invoiceNo }) };
             }
             Object.assign(invoiceObj, committed.saved);
             const committedHash = getCoreDataHash(committed.core);
@@ -9231,7 +9268,7 @@ function renderStockMultiProductList() {
                     if (rows.length !== 1 || invoiceEditSignature(rows[0]) !== invoiceEditSignature(item.row)) throw new Error('__EXTERNAL_CHANGE__');
                     const target = collection.doc(item.id);
                     if ((await transaction.get(target)).exists) throw new Error('__EXTERNAL_CHANGE__');
-                    transaction.set(target, rows[0]);
+                    transaction.set(target, withInvoiceSeq(rows[0]));
                     transaction.update(ref, ledgerMutationFields());
                 });
                 if (archivedInvoiceReview) archivedInvoiceReview.eligible = archivedInvoiceReview.eligible.filter(record => record.id !== item.id);
@@ -9337,6 +9374,93 @@ function renderStockMultiProductList() {
                 console.error('Legacy due review read failed:', error);
                 result.textContent = 'সার্ভার থেকে পুরোনো বাকি পড়া যায়নি। রিপোর্টটি আবার খুলুন।';
             }
+        }
+
+        // ================= ইনভয়েস সিকোয়েন্স (invoiceSeq) =================
+        // অ্যাপে এখন যে ইনভয়েসগুলো লোড আছে সেগুলো দেখে গোনা হয় — এতে Firebase থেকে কোনো বাড়তি রিড হয় না।
+        function getInvoiceSeqStatus() {
+            const docs = invoiceDocuments || [];
+            let has = 0, noNumber = 0, mismatch = 0;
+            const pending = [];
+            const seen = new Map();
+            docs.forEach(doc => {
+                const data = (doc && doc.data) || {};
+                const derived = invoiceSeqFromNo(data.invoiceNo);
+                if (derived !== null) seen.set(derived, (seen.get(derived) || 0) + 1);
+                if (Number.isSafeInteger(data.invoiceSeq) && data.invoiceSeq > 0) {
+                    has++;
+                    if (derived !== null && derived !== data.invoiceSeq) mismatch++;
+                    return;
+                }
+                if (derived === null) { noNumber++; return; }
+                pending.push({ id: doc.id, seq: derived });
+            });
+            let duplicates = 0;
+            seen.forEach(count => { if (count > 1) duplicates++; });
+            return { total: docs.length, has, noNumber, mismatch, duplicates, pending };
+        }
+
+        function renderInvoiceSeqStatus() {
+            const st = getInvoiceSeqStatus();
+            const row = (label, value, warn) => `<tr><td style="padding:6px 8px; border-bottom:1px solid #eee;">${label}</td><td style="padding:6px 8px; border-bottom:1px solid #eee; text-align:right; font-weight:bold; ${warn ? 'color:#b42318;' : ''}">${toBanglaNumber(value)}</td></tr>`;
+            document.getElementById('invoiceSeqStatus').innerHTML =
+                '<table style="width:100%; border-collapse:collapse; font-size:14px;"><tbody>' +
+                row('মোট ইনভয়েস (ডকুমেন্ট)', st.total, false) +
+                row('invoiceSeq আছে', st.has, false) +
+                row('invoiceSeq নেই (বসানো বাকি)', st.pending.length, st.pending.length > 0) +
+                row('নম্বর থেকে সংখ্যা বের করা যায় না (বাদ)', st.noNumber, st.noNumber > 0) +
+                row('invoiceSeq আর নম্বর মেলে না', st.mismatch, st.mismatch > 0) +
+                row('একই নম্বরের একাধিক ইনভয়েস', st.duplicates, st.duplicates > 0) +
+                '</tbody></table>';
+            const btn = document.getElementById('invoiceSeqRunBtn');
+            btn.disabled = st.pending.length === 0;
+            btn.textContent = st.pending.length ? `নেই এমন ${toBanglaNumber(st.pending.length)}টি ইনভয়েসে বসান` : 'সব ইনভয়েসে বসানো আছে ✔';
+            return st;
+        }
+
+        function openInvoiceSeqModal() {
+            if (!invoicesFirstLoadDone) { alert('ইনভয়েস লোড শেষ হওয়া পর্যন্ত অপেক্ষা করুন।'); return; }
+            document.getElementById('invoiceSeqProgress').textContent = '';
+            document.getElementById('invoiceSeqModal').style.display = 'flex';
+            renderInvoiceSeqStatus();
+        }
+
+        let invoiceSeqRunning = false;
+        async function runInvoiceSeqBackfill() {
+            if (invoiceSeqRunning) return;
+            if (!checkConnectionOrAlert()) return;
+            const st = getInvoiceSeqStatus();
+            const progress = document.getElementById('invoiceSeqProgress');
+            if (!st.pending.length) { progress.textContent = 'বসানোর মতো কোনো ইনভয়েস নেই।'; return; }
+            if (!confirm(`${toBanglaNumber(st.pending.length)}টি ইনভয়েসে invoiceSeq নামে একটা নতুন ঘর যোগ হবে।\\nকোনো তথ্য মোছা বা বদলানো হবে না।\\n\\nশুরু করবেন?`)) return;
+            invoiceSeqRunning = true;
+            const btn = document.getElementById('invoiceSeqRunBtn');
+            btn.disabled = true;
+            let done = 0, failed = 0;
+            const chunkSize = 200;
+            try {
+                for (let i = 0; i < st.pending.length; i += chunkSize) {
+                    const chunk = st.pending.slice(i, i + chunkSize);
+                    progress.style.color = '#444';
+                    progress.textContent = `বসানো হচ্ছে... ${toBanglaNumber(done + failed)} / ${toBanglaNumber(st.pending.length)}`;
+                    try {
+                        const batch = db.batch();
+                        chunk.forEach(item => batch.update(db.collection('sales_invoices').doc(item.id), { invoiceSeq: item.seq }));
+                        await batch.commit();
+                        done += chunk.length;
+                    } catch (error) {
+                        console.error('invoiceSeq backfill chunk failed:', error);
+                        failed += chunk.length;
+                    }
+                }
+            } finally {
+                invoiceSeqRunning = false;
+            }
+            progress.style.color = failed ? '#b42318' : '#1e6b3a';
+            progress.textContent = failed
+                ? `${toBanglaNumber(done)}টিতে বসেছে, ${toBanglaNumber(failed)}টিতে বসেনি (ইন্টারনেট বা অনুমতির সমস্যা)। আবার চাপলে বাকিগুলো বসবে।`
+                : `${toBanglaNumber(done)}টি ইনভয়েসে বসেছে।`;
+            setTimeout(renderInvoiceSeqStatus, 1200);
         }
 
         function openDataUsageMeter() {
@@ -9445,7 +9569,7 @@ function renderStockMultiProductList() {
                     const serverData = serverSnap.data();
                     if (getCoreDataHash(serverData) !== expectedHash) throw new Error('__EXTERNAL_CHANGE__');
                     if (archived) await checkArchivedInvoiceBeforeSave(transaction, serverData, archived);
-                    transaction.set(db.collection('sales_invoices').doc(inv.id), inv);
+                    transaction.set(db.collection('sales_invoices').doc(inv.id), withInvoiceSeq(inv));
                     transaction.set(appDataRef, { ...payload, ...ledgerMutationFields() }, { merge: true });
                 });
 
@@ -10949,7 +11073,8 @@ function renderStockMultiProductList() {
                 try {
                     const docs = chunk.map(({ id, value }) => ({
                         ref: db.collection(collection).doc(id),
-                        data: key === 'cashExpenses' ? Object.fromEntries(Object.entries(value).map(([field, data]) => [field, reviveTimestamp(data)])) : value
+                        data: key === 'cashExpenses' ? Object.fromEntries(Object.entries(value).map(([field, data]) => [field, reviveTimestamp(data)]))
+                            : (collection === 'sales_invoices' ? withInvoiceSeq(value) : value)
                     }));
                     added += await db.runTransaction(async transaction => {
                         const appRef = db.doc('sales_system/appData');
